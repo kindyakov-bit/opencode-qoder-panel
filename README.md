@@ -4,6 +4,8 @@ A [Qoder](https://qoder.com/)-style overview side panel for **OpenCode Desktop**
 implemented as a local GUI plugin. It packs the session state you usually have
 to hunt for into one pinned tab in the side strip:
 
+![Overview panel](docs/screenshot.png)
+
 - **Memory** — the latest compaction summary of the current session, rendered
   as readable text (headings, lists, inline code), fetched from the server so
   it survives restarts.
