@@ -1,0 +1,98 @@
+# OpenCode Qoder Panel
+
+A [Qoder](https://qoder.com/)-style overview side panel for **OpenCode Desktop**,
+implemented as a local GUI plugin. It packs the session state you usually have
+to hunt for into one pinned tab in the side strip:
+
+- **Memory** — the latest compaction summary of the current session, rendered
+  as readable text (headings, lists, inline code), fetched from the server so
+  it survives restarts.
+- **Context** — model, a usage bar up to the auto-compaction trigger, how much
+  is left until compaction, the compaction count, and the top context buckets
+  (files, compaction summary, tool catalog, chat, …).
+- **Environment** — project, branch, location, change stats, plus quick
+  actions: copy project path and open the project folder.
+- **Subagents** — descendant sessions with live status; a session waiting on a
+  permission request gets an amber "waiting for permission" badge.
+- **Skills & MCP** — loaded skills and MCP servers with connection statuses.
+- **Changed files** — uncommitted VCS changes with per-file `+`/`−` stats and
+  a **Commit** button (asks for a message, confirms, then runs
+  `git add -A; git commit` in the session shell).
+- **Artifacts** — artifacts of the current session; clicking one opens it in
+  OpenCode's built-in browser pane, and the Overview tab automatically comes
+  back when the browser pane is collapsed.
+
+The tab is `pinned`, so it stays in the side strip across sessions and
+restarts. UI strings follow the app locale (English and Russian included).
+
+> The OpenCode GUI plugin API (`@opencode/plugin/gui`) is experimental, so
+> this panel may need small adjustments when OpenCode updates.
+
+## Requirements
+
+- OpenCode Desktop (v2.x with GUI plugin support)
+- Node.js + npm — only if you build from source; a ready-to-use bundle is
+  committed in `dist/`
+
+## Installation
+
+1. Clone this repository somewhere permanent, e.g.:
+
+   ```sh
+   git clone https://github.com/kindyakov-bit/opencode-qoder-panel.git
+   ```
+
+2. (Optional) Rebuild the bundle — skip if you use the committed `dist/`:
+
+   ```sh
+   cd opencode-qoder-panel
+   npm install
+   npm run build
+   ```
+
+3. Register the plugin in your global OpenCode config
+   (`~/.config/opencode/opencode.json`, on Windows
+   `%USERPROFILE%\.config\opencode\opencode.json`) by adding a `file://` URL
+   of the folder to the `plugin` array:
+
+   ```jsonc
+   {
+     "plugin": [
+       "file:///absolute/path/to/opencode-qoder-panel"
+     ]
+   }
+   ```
+
+4. To use the Artifacts section, also enable experimental artifacts:
+
+   ```jsonc
+   {
+     "experimental": { "artifacts": true }
+   }
+   ```
+
+5. Restart OpenCode Desktop (or run `opencode plugin list` to verify the
+   plugin is picked up), then open the panel with `/qoderpanel`, from the
+   command palette, or via side strip **+ → Overview**.
+
+On Windows the expected layout is typically
+`%USERPROFILE%\.config\opencode\local-plugins\opencode-qoder-panel`, but any
+permanent path works — only the `file://` URL in the config matters.
+
+## Development
+
+```sh
+npm install
+npm run build        # vite → dist/gui-experimental.cjs
+npm run dev          # watch mode
+npx tsc --noEmit     # typecheck
+```
+
+Rebuilding while OpenCode Desktop is running reloads the GUI plugin in
+existing windows — no app restart needed.
+
+The whole panel lives in [`src/gui.tsx`](src/gui.tsx).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

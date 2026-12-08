@@ -1,0 +1,35 @@
+{
+  "name": "opencode-qoder-panel",
+  "version": "0.1.0",
+  "description": "Qoder-style overview side panel for OpenCode Desktop: compaction memory, context usage, subagents, skills & MCP, changed files with commit, and artifacts.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kindyakov-bit/opencode-qoder-panel.git"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "desktop",
+    "gui",
+    "panel",
+    "qoder"
+  ],
+  "type": "module",
+  "exports": {
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch"
+  },
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "solid-js": "^1.9.0",
+    "vite": "^7.0.0",
+    "vite-plugin-solid": "^2.11.0"
+  }
+}

@@ -1,0 +1,1404 @@
+import { Plugin, Panel, Command, MenuItem } from "@opencode/plugin/gui"
+import type {
+  Command as CommandShape,
+  MenuItem as MenuItemShape,
+  MountedSession,
+  PanelTab,
+  SessionScreen,
+} from "@opencode/plugin/gui"
+import type {
+  ArtifactInfo,
+  McpServer,
+  SessionContextUsageInfo,
+  SessionInfo,
+  SessionMessageCompactionCompleted,
+  VcsFileStatus,
+} from "@opencode/client/promise"
+import { createEffect, createMemo, createSignal, For, Show, onCleanup } from "solid-js"
+import { Browser } from "@opencode/plugin/gui/browser"
+
+const messages = {
+  en: {
+    "panel.title": "Overview",
+    "command.toggle": "Toggle overview panel",
+    "command.group": "View",
+    "menu.open": "Overview",
+    "env.title": "Environment",
+    "env.project": "Project",
+    "env.branch": "Branch",
+    "env.location": "Location",
+    "env.local": "Local",
+    "env.worktree": "Worktree",
+    "env.changes": "Changes",
+    "env.noChanges": "No changes",
+    "env.refresh": "Refresh",
+    "sub.title": "Subagents",
+    "sub.none": "No subagents yet",
+    "sub.running": "running",
+    "sub.succeeded": "done",
+    "sub.failed": "failed",
+    "sub.interrupted": "interrupted",
+    "sub.idle": "idle",
+    "bg.shell": "shell",
+    "art.title": "Changed files",
+    "art.none": "No changed files",
+    "art.more": "Show {{count}} more",
+    "art.less": "Show less",
+    "art.edited": "Edited {{count}} files",
+    "sm.title": "Skills & MCP",
+    "sm.skills": "Skills",
+    "sm.mcp": "MCP servers",
+    "sm.none": "Nothing loaded",
+    "sm.more": "+{{count}} more",
+    "sm.connected": "connected",
+    "sm.pending": "pending",
+    "sm.disabled": "disabled",
+    "sm.failed": "failed",
+    "sm.needsAuth": "needs sign-in",
+    "artifact.title": "Artifacts",
+    "artifact.none": "No artifacts yet",
+    "artifact.disabled": "Artifacts disabled in config",
+    "mem.title": "Memory",
+    "mem.none": "No compaction summary yet",
+    "mem.running": "Compaction running…",
+    "mem.updated": "Updated {{time}}",
+    "mem.auto": "auto",
+    "mem.manual": "manual",
+    "commit.button": "Commit",
+    "commit.running": "Committing…",
+    "commit.title": "Commit changes",
+    "commit.placeholder": "e.g. fix: panel memory rendering",
+    "commit.description": "{{count}} changed files will be committed",
+    "commit.done": "Committed",
+    "commit.failed": "Commit may have failed",
+    "commit.failedDesc": "Changes are still in the tree — check the shell entry in Subagents",
+    "context.title": "Context",
+    "context.compactions": "Compactions: {{count}}",
+    "context.left": "{{used}} / {{limit}} · {{percent}}% left until compaction",
+    "context.noTrigger": "{{used}} / {{limit}} tokens",
+    "sub.waiting": "waiting for permission",
+    "sub.thisSession": "This session",
+    "env.copyPath": "Copy path",
+    "env.openFolder": "Open folder",
+    "env.copied": "Path copied",
+    "env.folderFallback": "Folder could not be opened — path copied instead",
+  },
+  ru: {
+    "panel.title": "Обзор",
+    "command.toggle": "Переключить панель обзора",
+    "command.group": "Вид",
+    "menu.open": "Обзор",
+    "env.title": "Окружение",
+    "env.project": "Проект",
+    "env.branch": "Ветка",
+    "env.location": "Расположение",
+    "env.local": "Local",
+    "env.worktree": "Worktree",
+    "env.changes": "Изменения",
+    "env.noChanges": "Нет изменений",
+    "env.refresh": "Обновить",
+    "sub.title": "Субагенты",
+    "sub.none": "Субагентов ещё не было",
+    "sub.running": "работает",
+    "sub.succeeded": "готово",
+    "sub.failed": "ошибка",
+    "sub.interrupted": "прервано",
+    "sub.idle": "простаивает",
+    "bg.shell": "shell",
+    "art.title": "Изменённые файлы",
+    "art.none": "Изменённых файлов нет",
+    "art.more": "Показать ещё {{count}}",
+    "art.less": "Свернуть",
+    "art.edited": "Изменено файлов: {{count}}",
+    "sm.title": "Skills & MCP",
+    "sm.skills": "Скиллы",
+    "sm.mcp": "MCP-серверы",
+    "sm.none": "Ничего не загружено",
+    "sm.more": "+{{count}} ещё",
+    "sm.connected": "подключён",
+    "sm.pending": "загрузка",
+    "sm.disabled": "отключён",
+    "sm.failed": "ошибка",
+    "sm.needsAuth": "нужен вход",
+    "artifact.title": "Артефакты",
+    "artifact.none": "Артефактов ещё нет",
+    "artifact.disabled": "Артефакты отключены в конфиге",
+    "mem.title": "Память",
+    "mem.none": "Саммари компактизации ещё нет",
+    "mem.running": "Идёт компакция…",
+    "mem.updated": "Обновлено {{time}}",
+    "mem.auto": "авто",
+    "mem.manual": "вручную",
+    "commit.button": "Коммит",
+    "commit.running": "Коммитим…",
+    "commit.title": "Коммит изменений",
+    "commit.placeholder": "например: fix: рендер памяти в панели",
+    "commit.description": "Будет закоммичено файлов: {{count}}",
+    "commit.done": "Закоммичено",
+    "commit.failed": "Коммит мог не пройти",
+    "commit.failedDesc": "Изменения всё ещё в дереве — смотри shell-запись в «Субагентах»",
+    "context.title": "Контекст",
+    "context.compactions": "Компакций: {{count}}",
+    "context.left": "{{used}} / {{limit}} · до компактизации осталось {{percent}}%",
+    "context.noTrigger": "{{used}} / {{limit}} токенов",
+    "sub.waiting": "ждёт разрешения",
+    "sub.thisSession": "Эта сессия",
+    "env.copyPath": "Копировать путь",
+    "env.openFolder": "Открыть папку",
+    "env.copied": "Путь скопирован",
+    "env.folderFallback": "Папка не открылась — путь скопирован",
+  },
+} as const
+
+export default Plugin.define({
+  i18n: messages,
+  setup(ctx) {
+    // When an artifact opens in the built-in browser pane, that pane takes over
+    // the side region. Remember the session so we can bring our tab back when
+    // the browser pane goes away (see the watcher at the end of setup).
+    let browserRestoreKey: string | null = null
+    let trackedKey: string | undefined
+    let prevOpened = false
+    let prevAttached = false
+
+    const PanelView = (props: { session: () => MountedSession; screen: SessionScreen }) => {
+      const [files, setFiles] = createSignal<readonly VcsFileStatus[]>([])
+      const [loading, setLoading] = createSignal(false)
+      const [expanded, setExpanded] = createSignal(false)
+      const [artifacts, setArtifacts] = createSignal<readonly ArtifactInfo[]>([])
+      const [artifactsDisabled, setArtifactsDisabled] = createSignal(false)
+      const [committing, setCommitting] = createSignal(false)
+      const [memoryCompleted, setMemoryCompleted] =
+        createSignal<SessionMessageCompactionCompleted | undefined>(undefined)
+      const [memoryRunning, setMemoryRunning] = createSignal(false)
+      const [contextInfo, setContextInfo] = createSignal<SessionContextUsageInfo | undefined>(
+        undefined,
+      )
+
+      const dark = () => ctx.appearance.mode() === "dark"
+      const ink = () => (dark() ? "#ece9e2" : "#1c1c1a")
+      const muted = () => (dark() ? "#a39e93" : "#6b6f76")
+      const faint = () => (dark() ? "#777268" : "#9aa0a6")
+      const line = () => (dark() ? "rgba(236,233,226,0.12)" : "rgba(20,20,20,0.10)")
+      const hoverBg = () => (dark() ? "rgba(236,233,226,0.06)" : "rgba(20,20,20,0.05)")
+
+      const refreshStatus = async () => {
+        const session = props.session()
+        setLoading(true)
+        try {
+          const out = await session.server.client.vcs.status({
+            location: { directory: session.directory },
+          })
+          setFiles(out.data ?? [])
+        } catch {
+          // keep the last known list; the refresh button retries
+        } finally {
+          setLoading(false)
+        }
+      }
+
+      const refreshArtifacts = async () => {
+        const session = props.session()
+        try {
+          const out = await session.server.client.experimental.artifacts.list({
+            location: { directory: session.directory },
+            sessionID: session.id,
+          })
+          setArtifacts(out.data ?? [])
+          setArtifactsDisabled(false)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (message.includes("disabled")) setArtifactsDisabled(true)
+        }
+      }
+
+      // The compaction summary lives in the server's message log; after a
+      // restart the client store only holds the latest page of messages, so
+      // querying the server by type is the reliable way to find it.
+      const refreshMemory = async () => {
+        const session = props.session()
+        try {
+          const out = await session.server.client.message.list({
+            sessionID: session.id,
+            type: "compaction",
+            order: "desc",
+            limit: 10,
+          })
+          let found: SessionMessageCompactionCompleted | undefined
+          let running = false
+          for (const message of out.data ?? []) {
+            if (message.type !== "compaction") continue
+            if (message.status === "running") running = true
+            if (!found && message.status === "completed") found = message
+          }
+          setMemoryRunning(running)
+          setMemoryCompleted(found)
+        } catch {
+          // keep the last known summary; the periodic refresh retries
+        }
+      }
+
+      const fmtTokens = (n: number) =>
+        n >= 1_000_000
+          ? `${(n / 1_000_000).toFixed(1)}M`
+          : n >= 10_000
+            ? `${Math.round(n / 1000)}k`
+            : n >= 1000
+              ? `${(n / 1000).toFixed(1)}k`
+              : `${Math.round(n)}`
+
+      const refreshContext = async () => {
+        const session = props.session()
+        try {
+          setContextInfo(
+            await session.server.client.experimental.session.contextUsage({
+              sessionID: session.id,
+            }),
+          )
+        } catch {
+          // keep the last known usage; the periodic refresh retries
+        }
+      }
+
+      const syncPermissions = (sessionID: string) => {
+        void props.session().server.data.session.permission.sync(sessionID).catch(() => {})
+      }
+
+      const pendingCount = (sessionID: string) =>
+        props.session().server.data.session.permission.list(sessionID)?.length ?? 0
+
+      const bucketLabel = (id: string) => {
+        const ru = ctx.locale.locale().toLowerCase().startsWith("ru")
+        const names: Record<string, readonly [string, string]> = {
+          chat: ["Messages", "Сообщения"],
+          reasoning: ["Reasoning", "Рассуждения"],
+          files: ["Files", "Файлы"],
+          shell: ["Shell", "Shell"],
+          agents: ["Agents", "Агенты"],
+          agents_global: ["Global instructions", "Глобальные инструкции"],
+          agents_local: ["Local instructions", "Локальные инструкции"],
+          skills: ["Skills", "Скиллы"],
+          mcp: ["MCP", "MCP"],
+          compaction: ["Compaction summary", "Саммари компактизации"],
+          media: ["Media", "Медиа"],
+          baseline: ["Baseline", "База"],
+          codemode: ["Code mode", "Code mode"],
+          notices: ["Notices", "Уведомления"],
+          cm_catalog: ["Tool catalog", "Каталог инструментов"],
+        }
+        const pair = names[id]
+        return pair ? (ru ? pair[1] : pair[0]) : id
+      }
+
+      const copyPath = () => {
+        const session = props.session()
+        void ctx.system
+          .copy(session.directory)
+          .then(() =>
+            ctx.toast.show({ title: ctx.t("env.copied"), variant: "success" }),
+          )
+          .catch(() => {})
+      }
+
+      const openFolder = async () => {
+        const session = props.session()
+        // The host's link/file handlers only open files, not folders, so the
+        // reliable route is the platform's folder opener via the session shell
+        // (which runs in the workspace root).
+        const platform =
+          typeof navigator !== "undefined" ? navigator.platform.toLowerCase() : ""
+        const command = platform.includes("win")
+          ? "explorer ."
+          : platform.includes("mac")
+            ? "open ."
+            : "xdg-open ."
+        try {
+          await session.server.client.session.shell({ sessionID: session.id, command })
+        } catch {
+          void ctx.system
+            .copy(session.directory)
+            .then(() => ctx.toast.show({ title: ctx.t("env.folderFallback") }))
+            .catch(() => {})
+        }
+      }
+
+      createEffect(() => {
+        const session = props.session()
+        setExpanded(false)
+        setMemoryCompleted(undefined)
+        setMemoryRunning(false)
+        setContextInfo(undefined)
+        void refreshStatus()
+        void refreshArtifacts()
+        void refreshMemory()
+        void refreshContext()
+        syncPermissions(session.id)
+        void session.server.data.session.sync(session.id, { children: true }).catch(() => {})
+        void session.server.data.location.vcs.sync(session.location).catch(() => {})
+        void session.server.data.location.skill.sync(session.location).catch(() => {})
+        void session.server.data.location.mcp.server.sync(session.location).catch(() => {})
+        const timer = setInterval(() => {
+          void refreshStatus()
+          void refreshArtifacts()
+          void refreshMemory()
+          void refreshContext()
+          syncPermissions(session.id)
+        }, 10000)
+        onCleanup(() => clearInterval(timer))
+      })
+
+      const branch = () => {
+        const session = props.session()
+        return session.server.data.location.vcs.info(session.location)?.branch.current
+      }
+
+      const projectName = () => {
+        const session = props.session()
+        if (session.listedProject?.name) return session.listedProject.name
+        return session.directory.split(/[\\/]/).filter(Boolean).pop() ?? session.directory
+      }
+
+      const totals = () =>
+        files().reduce(
+          (acc, f) => ({ add: acc.add + f.additions, del: acc.del + f.deletions }),
+          { add: 0, del: 0 },
+        )
+      const shownFiles = () => (expanded() ? files() : files().slice(0, 12))
+
+      const subagents = createMemo<SessionInfo[]>(() => {
+        const session = props.session()
+        const data = session.server.data
+        const infos = new Map<string, SessionInfo>()
+        for (const info of data.session.list()) infos.set(info.id, info)
+        try {
+          for (const id of data.session.family(session.id)) {
+            if (!infos.has(id) && !data.session.missing(id)) infos.set(id, data.session.get(id))
+          }
+        } catch {
+          // family is best-effort; the BFS below also works from list()
+        }
+        const children = new Map<string, SessionInfo[]>()
+        for (const info of infos.values()) {
+          if (!info.parentID) continue
+          const siblings = children.get(info.parentID) ?? []
+          siblings.push(info)
+          children.set(info.parentID, siblings)
+        }
+        const out: SessionInfo[] = []
+        const seen = new Set<string>([session.id])
+        const queue = [session.id]
+        while (queue.length > 0) {
+          const id = queue.shift() as string
+          for (const child of children.get(id) ?? []) {
+            if (seen.has(child.id)) continue
+            seen.add(child.id)
+            out.push(child)
+            queue.push(child.id)
+          }
+        }
+        return out.sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0))
+      })
+
+      const subStatus = (info: SessionInfo): { text: string; color: string } => {
+        if (pendingCount(info.id) > 0)
+          return { text: ctx.t("sub.waiting"), color: "#d29922" }
+        const session = props.session()
+        if (session.server.data.session.status(info.id) === "running")
+          return { text: ctx.t("sub.running"), color: "#d29922" }
+        if (info.outcome === "succeeded") return { text: ctx.t("sub.succeeded"), color: "#3fb68b" }
+        if (info.outcome === "failed") return { text: ctx.t("sub.failed"), color: "#e5534b" }
+        if (info.outcome === "interrupted")
+          return { text: ctx.t("sub.interrupted"), color: "#d29922" }
+        return { text: ctx.t("sub.idle"), color: faint() }
+      }
+
+      const shells = () => props.session().background.filter((t) => t.type === "shell")
+
+      // Memory (last compaction summary) comes from refreshMemory() above.
+
+      const skillList = () =>
+        props.session().server.data.location.skill.list(props.session().location) ?? []
+      const mcpList = () =>
+        props.session().server.data.location.mcp.server.list(props.session().location) ?? []
+
+      const mcpStatus = (server: McpServer): { text: string; color: string } => {
+        switch (server.status.status) {
+          case "connected":
+            return { text: ctx.t("sm.connected"), color: "#3fb68b" }
+          case "pending":
+            return { text: ctx.t("sm.pending"), color: "#d29922" }
+          case "disabled":
+            return { text: ctx.t("sm.disabled"), color: faint() }
+          case "failed":
+            return { text: ctx.t("sm.failed"), color: "#e5534b" }
+          case "needs_auth":
+            return { text: ctx.t("sm.needsAuth"), color: "#d29922" }
+        }
+      }
+
+      const openSubagent = (info: SessionInfo) => {
+        try {
+          ctx.tabs.open({ server: props.session().server.id, id: info.id }, { focus: true })
+        } catch {
+          // session may have been removed; ignore
+        }
+      }
+
+      const openFile = (path: string) => {
+        try {
+          ctx.layout.open(`file:${path}`, props.session())
+        } catch {
+          void ctx.system.copy(path)
+        }
+      }
+
+      const openArtifact = async (artifact: ArtifactInfo) => {
+        const session = props.session()
+        const base = session.server.url.replace(/\/$/, "")
+        const url = artifact.url.startsWith("/") ? `${base}${artifact.url}` : artifact.url
+        try {
+          const live = ctx.use(Browser)()
+          if (live.status === "active" && live.value.canOpen(session, url)) {
+            live.value.open(session, url)
+            browserRestoreKey = session.key
+            return
+          }
+        } catch {
+          // built-in browser unavailable; fall through to the system browser
+        }
+        try {
+          ctx.system.openExternal(url)
+        } catch {
+          void ctx.system.copy(url)
+        }
+      }
+
+      const commitChanges = async () => {
+        const session = props.session()
+        if (committing() || files().length === 0) return
+        const message = await ctx.dialogs.prompt({
+          title: ctx.t("commit.title"),
+          description: ctx.t("commit.description", { count: files().length }),
+          placeholder: ctx.t("commit.placeholder"),
+          submit: ctx.t("commit.button"),
+        })
+        if (!message) return
+        const ok = await ctx.dialogs.confirm({
+          title: ctx.t("commit.button"),
+          description: `${ctx.t("commit.description", { count: files().length })}\n\n${message}`,
+          confirm: ctx.t("commit.button"),
+        })
+        if (!ok) return
+
+        const clean = message
+          .replace(/\s+/g, " ")
+          .trim()
+          .replace(/'/g, "''")
+        setCommitting(true)
+        const toast = ctx.toast.show({
+          title: ctx.t("commit.running"),
+          variant: "loading",
+          persistent: true,
+        })
+        try {
+          await session.server.client.session.shell({
+            sessionID: session.id,
+            command: `git add -A; git commit -m '${clean}'`,
+          })
+          for (const delay of [1500, 3500, 7000]) {
+            await new Promise((resolve) => setTimeout(resolve, delay))
+            await refreshStatus()
+            if (files().length === 0) break
+          }
+        } catch {
+          // reported by the checks below
+        } finally {
+          toast.dismiss()
+          setCommitting(false)
+        }
+        if (files().length === 0) {
+          ctx.toast.show({ title: ctx.t("commit.done"), variant: "success" })
+        } else {
+          ctx.toast.show({
+            title: ctx.t("commit.failed"),
+            description: ctx.t("commit.failedDesc"),
+            variant: "error",
+          })
+        }
+      }
+
+      const inlineSummary = (text: string) =>
+        text
+          .split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g)
+          .filter((part) => part.length > 0)
+          .map((part) => {
+            if (part.startsWith("**")) {
+              return (
+                <strong style={{ "font-weight": "600", color: ink() }}>{part.slice(2, -2)}</strong>
+              )
+            }
+            if (part.startsWith("`")) {
+              return (
+                <code
+                  style={{
+                    "font-family": "ui-monospace, SFMono-Regular, Menlo, monospace",
+                    "font-size": "11px",
+                    background: hoverBg(),
+                    "border-radius": "4px",
+                    padding: "0 4px",
+                  }}
+                >
+                  {part.slice(1, -1)}
+                </code>
+              )
+            }
+            if (part.startsWith("*")) {
+              return <em>{part.slice(1, -1)}</em>
+            }
+            if (part.startsWith("[")) {
+              const label = part.match(/^\[([^\]]+)\]/)?.[1] ?? part
+              return (
+                <span style={{ color: ink(), "text-decoration": "underline" }}>{label}</span>
+              )
+            }
+            return part
+          })
+
+      const renderSummary = (raw: string) => {
+        const blocks: any[] = []
+        const borderColor = line()
+        let seenHeading = false
+        for (const line of raw.replace(/\r\n?/g, "\n").split("\n")) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+
+          if (/^[-*_]{3,}$/.test(trimmed)) {
+            blocks.push(
+              <div style={{ "border-top": `1px solid ${borderColor}`, margin: "8px 0" }}></div>,
+            )
+            continue
+          }
+
+          const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
+          if (headingMatch) {
+            const depth = (headingMatch[1] ?? "#").length
+            const isSub = depth >= 3
+            blocks.push(
+              <div
+                style={{
+                  "font-size": isSub ? "10px" : "12px",
+                  "font-weight": "600",
+                  "letter-spacing": isSub ? "0.06em" : "0.01em",
+                  "text-transform": isSub ? "uppercase" : "none",
+                  color: isSub ? muted() : ink(),
+                  "margin-top": seenHeading ? "12px" : "0",
+                  "margin-bottom": "4px",
+                  "line-height": "1.35",
+                }}
+              >
+                {inlineSummary(headingMatch[2] ?? trimmed)}
+              </div>,
+            )
+            seenHeading = true
+            continue
+          }
+
+          const bullet = line.match(/^(\s*)[-*+•]\s+(.+)$/)
+          if (bullet) {
+            const indent = Math.min(
+              3,
+              Math.floor((bullet[1] ?? "").replace(/\t/g, "  ").length / 2),
+            )
+            blocks.push(
+              <div
+                style={{
+                  display: "flex",
+                  gap: "7px",
+                  "padding-left": `${indent * 14}px`,
+                  "margin-bottom": "3px",
+                }}
+              >
+                <span
+                  style={{
+                    color: faint(),
+                    "font-size": "9px",
+                    "line-height": "1.9",
+                    "flex-shrink": "0",
+                  }}
+                >
+                  •
+                </span>
+                <span style={{ flex: "1", "min-width": "0" }}>
+                  {inlineSummary(bullet[2] ?? trimmed)}
+                </span>
+              </div>,
+            )
+            continue
+          }
+
+          const numbered = line.match(/^(\s*)(\d+)[.)]\s+(.+)$/)
+          if (numbered) {
+            const indent = Math.min(
+              3,
+              Math.floor((numbered[1] ?? "").replace(/\t/g, "  ").length / 2),
+            )
+            blocks.push(
+              <div
+                style={{
+                  display: "flex",
+                  gap: "7px",
+                  "padding-left": `${indent * 14}px`,
+                  "margin-bottom": "3px",
+                }}
+              >
+                <span
+                  style={{
+                    color: faint(),
+                    "min-width": "16px",
+                    "text-align": "right",
+                    "flex-shrink": "0",
+                  }}
+                >
+                  {numbered[2] ?? ""}.
+                </span>
+                <span style={{ flex: "1", "min-width": "0" }}>
+                  {inlineSummary(numbered[3] ?? trimmed)}
+                </span>
+              </div>,
+            )
+            continue
+          }
+
+          const quote = trimmed.match(/^>\s+(.+)$/)
+          if (quote) {
+            blocks.push(
+              <div
+                style={{
+                  "border-left": `2px solid ${borderColor}`,
+                  "padding-left": "8px",
+                  color: muted(),
+                  "margin-bottom": "4px",
+                }}
+              >
+                {inlineSummary(quote[1] ?? trimmed)}
+              </div>,
+            )
+            continue
+          }
+
+          blocks.push(
+            <div style={{ "margin-bottom": "4px" }}>{inlineSummary(trimmed)}</div>,
+          )
+        }
+        return blocks
+      }
+
+      const heading = (text: string) => (
+        <div
+          style={{
+            "font-size": "10px",
+            "letter-spacing": "0.08em",
+            "text-transform": "uppercase",
+            color: faint(),
+            "margin-bottom": "6px",
+          }}
+        >
+          {text}
+        </div>
+      )
+
+      const envRow = (label: string, value: () => string) => (
+        <div style={{ display: "flex", "align-items": "center", gap: "8px", padding: "3px 0" }}>
+          <span style={{ color: muted(), "min-width": "86px" }}>{label}</span>
+          <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+            {value()}
+          </span>
+        </div>
+      )
+
+      return (
+        <div
+          style={{
+            padding: "12px",
+            display: "flex",
+            "flex-direction": "column",
+            gap: "18px",
+            "font-size": "12px",
+            "line-height": "1.45",
+            color: ink(),
+            height: "100%",
+            "overflow-y": "auto",
+            "box-sizing": "border-box",
+          }}
+        >
+          <section>
+            <Show
+              when={memoryCompleted()}
+              fallback={
+                <div>
+                  {heading(ctx.t("mem.title"))}
+                  <div style={{ color: faint() }}>
+                    {memoryRunning() ? ctx.t("mem.running") : ctx.t("mem.none")}
+                  </div>
+                </div>
+              }
+            >
+              {(completed) => (
+                <div>
+                  <div
+                    style={{
+                      display: "flex",
+                      "align-items": "baseline",
+                      "justify-content": "space-between",
+                      gap: "8px",
+                      "margin-bottom": "6px",
+                    }}
+                  >
+                    <div
+                      style={{
+                        "font-size": "10px",
+                        "letter-spacing": "0.08em",
+                        "text-transform": "uppercase",
+                        color: faint(),
+                        "flex-shrink": "0",
+                      }}
+                    >
+                      {ctx.t("mem.title")}
+                    </div>
+                    <div
+                      style={{
+                        color: faint(),
+                        "font-size": "10px",
+                        overflow: "hidden",
+                        "text-overflow": "ellipsis",
+                        "white-space": "nowrap",
+                      }}
+                    >
+                      {ctx.t("mem.updated", {
+                        time: new Date(completed().time.created).toLocaleString(),
+                      })}
+                      {" · "}
+                      {completed().reason === "manual" ? ctx.t("mem.manual") : ctx.t("mem.auto")}
+                    </div>
+                  </div>
+                  <div
+                    style={{
+                      "font-size": "12px",
+                      "line-height": "1.55",
+                      color: muted(),
+                      "max-height": "280px",
+                      "overflow-y": "auto",
+                      background: hoverBg(),
+                      "border-radius": "10px",
+                      padding: "10px 12px",
+                    }}
+                  >
+                    {renderSummary(completed().summary)}
+                  </div>
+                </div>
+              )}
+            </Show>
+          </section>
+
+          <Show when={contextInfo()}>
+            {(info) => {
+              const used = () => info().window.measured
+              const limit = () => info().window.limit
+              const trigger = () => info().window.compactionTrigger
+              const base = () => trigger() ?? limit()
+              const ratio = () => (base() > 0 ? Math.min(1, used() / base()) : 0)
+              const barColor = () =>
+                ratio() >= 0.9 ? "#e5534b" : ratio() >= 0.7 ? "#d29922" : "#3fb68b"
+              const topBuckets = () =>
+                [...info().buckets]
+                  .filter((bucket) => bucket.tokens > 0)
+                  .sort((a, b) => b.tokens - a.tokens)
+                  .slice(0, 3)
+              return (
+                <section>
+                  <div
+                    style={{
+                      display: "flex",
+                      "align-items": "center",
+                      "justify-content": "space-between",
+                    }}
+                  >
+                    {heading(ctx.t("context.title"))}
+                    <Show when={info().compactionCount > 0}>
+                      <div style={{ color: faint(), "font-size": "10px", "margin-bottom": "6px" }}>
+                        {ctx.t("context.compactions", { count: info().compactionCount })}
+                      </div>
+                    </Show>
+                  </div>
+                  <Show when={info().window.model?.id}>
+                    {(model) => (
+                      <div style={{ color: muted(), "margin-bottom": "4px" }}>{model()}</div>
+                    )}
+                  </Show>
+                  <div
+                    style={{
+                      height: "6px",
+                      "border-radius": "3px",
+                      background: hoverBg(),
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: "100%",
+                        width: `${ratio() * 100}%`,
+                        background: barColor(),
+                        "border-radius": "3px",
+                      }}
+                    />
+                  </div>
+                  <div style={{ color: faint(), "font-size": "10px", "margin-top": "4px" }}>
+                    {trigger()
+                      ? ctx.t("context.left", {
+                          used: fmtTokens(used()),
+                          limit: fmtTokens(limit()),
+                          percent: Math.max(0, Math.round((1 - ratio()) * 100)),
+                        })
+                      : ctx.t("context.noTrigger", {
+                          used: fmtTokens(used()),
+                          limit: fmtTokens(limit()),
+                        })}
+                  </div>
+                  <Show when={topBuckets().length > 0}>
+                    <div style={{ color: faint(), "font-size": "10px", "margin-top": "2px" }}>
+                      <For each={topBuckets()}>
+                        {(bucket, index) => (
+                          <span>
+                            <Show when={index() > 0}>{" · "}</Show>
+                            {bucketLabel(bucket.id)} {fmtTokens(bucket.tokens)}
+                          </span>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </section>
+              )
+            }}
+          </Show>
+
+          <section>
+            <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
+              {heading(ctx.t("env.title"))}
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshStatus()
+                  void refreshArtifacts()
+                  void refreshContext()
+                  syncPermissions(props.session().id)
+                }}
+                style={{
+                  background: "transparent",
+                  border: `1px solid ${line()}`,
+                  "border-radius": "6px",
+                  color: muted(),
+                  "font-size": "11px",
+                  padding: "2px 8px",
+                  cursor: "pointer",
+                  "margin-bottom": "6px",
+                }}
+              >
+                {ctx.t("env.refresh")}
+              </button>
+            </div>
+            {envRow(ctx.t("env.project"), projectName)}
+            {envRow(ctx.t("env.branch"), () => branch() ?? "—")}
+            {envRow(ctx.t("env.location"), () =>
+              props.session().local ? ctx.t("env.local") : ctx.t("env.worktree"),
+            )}
+            {envRow(ctx.t("env.changes"), () =>
+              loading() && files().length === 0
+                ? "…"
+                : files().length === 0
+                  ? ctx.t("env.noChanges")
+                  : `${files().length} · +${totals().add} −${totals().del}`,
+            )}
+            <div style={{ display: "flex", gap: "6px", "margin-top": "6px" }}>
+              <button
+                type="button"
+                onClick={copyPath}
+                style={{
+                  background: "transparent",
+                  border: `1px solid ${line()}`,
+                  "border-radius": "6px",
+                  color: muted(),
+                  "font-size": "11px",
+                  padding: "2px 8px",
+                  cursor: "pointer",
+                }}
+              >
+                {ctx.t("env.copyPath")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void openFolder()}
+                style={{
+                  background: "transparent",
+                  border: `1px solid ${line()}`,
+                  "border-radius": "6px",
+                  color: muted(),
+                  "font-size": "11px",
+                  padding: "2px 8px",
+                  cursor: "pointer",
+                }}
+              >
+                {ctx.t("env.openFolder")}
+              </button>
+            </div>
+          </section>
+
+          <section>
+            {heading(ctx.t("sub.title"))}
+            <Show when={pendingCount(props.session().id) > 0}>
+              <div
+                style={{
+                  display: "flex",
+                  "align-items": "center",
+                  gap: "8px",
+                  padding: "4px 6px",
+                  "border-radius": "6px",
+                  "margin-bottom": "2px",
+                }}
+              >
+                <span
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    "border-radius": "50%",
+                    background: "#d29922",
+                    "flex-shrink": "0",
+                  }}
+                />
+                <span
+                  style={{
+                    overflow: "hidden",
+                    "text-overflow": "ellipsis",
+                    "white-space": "nowrap",
+                  }}
+                >
+                  {ctx.t("sub.thisSession")}
+                </span>
+                <span style={{ color: "#d29922", "margin-left": "auto", "flex-shrink": "0" }}>
+                  {ctx.t("sub.waiting")}
+                </span>
+              </div>
+            </Show>
+            <Show
+              when={subagents().length + shells().length > 0}
+              fallback={<div style={{ color: faint() }}>{ctx.t("sub.none")}</div>}
+            >
+              <For each={shells()}>
+                {(task) => (
+                  <div
+                    style={{
+                      display: "flex",
+                      "align-items": "center",
+                      gap: "8px",
+                      padding: "4px 6px",
+                      "border-radius": "6px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: "7px",
+                        height: "7px",
+                        "border-radius": "50%",
+                        background: "#d29922",
+                        "flex-shrink": "0",
+                      }}
+                    />
+                    <span
+                      style={{
+                        overflow: "hidden",
+                        "text-overflow": "ellipsis",
+                        "white-space": "nowrap",
+                      }}
+                      title={task.label}
+                    >
+                      {task.label}
+                    </span>
+                    <span style={{ color: faint(), "margin-left": "auto", "flex-shrink": "0" }}>
+                      {ctx.t("bg.shell")}
+                    </span>
+                  </div>
+                )}
+              </For>
+              <For each={subagents()}>
+                {(info) => {
+                  const st = () => subStatus(info)
+                  return (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      title={String(info.title ?? info.id)}
+                      onClick={() => openSubagent(info)}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = hoverBg()
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = "transparent"
+                      }}
+                      style={{
+                        display: "flex",
+                        "align-items": "center",
+                        gap: "8px",
+                        padding: "4px 6px",
+                        "border-radius": "6px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: "7px",
+                          height: "7px",
+                          "border-radius": "50%",
+                          background: st().color,
+                          "flex-shrink": "0",
+                        }}
+                      />
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          "text-overflow": "ellipsis",
+                          "white-space": "nowrap",
+                        }}
+                      >
+                        <Show when={info.agent}>
+                          <span style={{ color: muted() }}>{String(info.agent)} · </span>
+                        </Show>
+                        {String(info.title ?? "")}
+                      </span>
+                      <span style={{ color: faint(), "margin-left": "auto", "flex-shrink": "0" }}>
+                        {st().text}
+                      </span>
+                    </div>
+                  )
+                }}
+              </For>
+            </Show>
+          </section>
+
+          <section>
+            {heading(ctx.t("sm.title"))}
+            <Show
+              when={skillList().length + mcpList().length > 0}
+              fallback={<div style={{ color: faint() }}>{ctx.t("sm.none")}</div>}
+            >
+              <Show when={skillList().length > 0}>
+                <div style={{ color: muted(), "margin-bottom": "3px" }}>{ctx.t("sm.skills")}</div>
+                <For each={skillList().slice(0, 15)}>
+                  {(skill) => (
+                    <div
+                      title={skill.description ?? skill.path}
+                      style={{ padding: "3px 6px" }}
+                    >
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          "text-overflow": "ellipsis",
+                          "white-space": "nowrap",
+                        }}
+                      >
+                        {String(skill.name)}
+                      </span>
+                    </div>
+                  )}
+                </For>
+                <Show when={skillList().length > 15}>
+                  <div style={{ color: faint(), padding: "2px 6px" }}>
+                    {ctx.t("sm.more", { count: skillList().length - 15 })}
+                  </div>
+                </Show>
+              </Show>
+              <Show when={mcpList().length > 0}>
+                <div style={{ color: muted(), "margin-top": "8px", "margin-bottom": "3px" }}>
+                  {ctx.t("sm.mcp")}
+                </div>
+                <For each={mcpList()}>
+                  {(server) => {
+                    const st = () => mcpStatus(server)
+                    return (
+                      <div
+                        title={server.title ?? server.name}
+                        style={{
+                          display: "flex",
+                          "align-items": "center",
+                          gap: "8px",
+                          padding: "3px 6px",
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: "7px",
+                            height: "7px",
+                            "border-radius": "50%",
+                            background: st().color,
+                            "flex-shrink": "0",
+                          }}
+                        />
+                        <span
+                          style={{
+                            overflow: "hidden",
+                            "text-overflow": "ellipsis",
+                            "white-space": "nowrap",
+                          }}
+                        >
+                          {server.title ?? server.name}
+                        </span>
+                        <span style={{ color: faint(), "margin-left": "auto", "flex-shrink": "0" }}>
+                          {st().text}
+                        </span>
+                      </div>
+                    )
+                  }}
+                </For>
+              </Show>
+            </Show>
+          </section>
+
+          <section>
+            <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
+              {heading(ctx.t("art.title"))}
+              <Show when={files().length > 0}>
+                <button
+                  type="button"
+                  disabled={committing()}
+                  onClick={() => void commitChanges()}
+                  style={{
+                    background: "transparent",
+                    border: `1px solid ${line()}`,
+                    "border-radius": "6px",
+                    color: muted(),
+                    "font-size": "11px",
+                    padding: "2px 8px",
+                    cursor: committing() ? "default" : "pointer",
+                    "margin-bottom": "6px",
+                  }}
+                >
+                  {committing() ? ctx.t("commit.running") : ctx.t("commit.button")}
+                </button>
+              </Show>
+            </div>
+            <Show when={files().length > 0}>
+              <div style={{ color: faint(), "font-size": "11px", "margin-bottom": "4px" }}>
+                {ctx.t("art.edited", { count: files().length })} · +{totals().add} −{totals().del}
+              </div>
+            </Show>
+            <Show
+              when={files().length > 0}
+              fallback={<div style={{ color: faint() }}>{ctx.t("art.none")}</div>}
+            >
+              <For each={shownFiles()}>
+                {(file) => (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    title={file.file}
+                    onClick={() => openFile(file.file)}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.background = hoverBg()
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = "transparent"
+                    }}
+                    style={{
+                      display: "flex",
+                      "align-items": "center",
+                      gap: "8px",
+                      padding: "4px 6px",
+                      "border-radius": "6px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span style={{ color: muted(), "flex-shrink": "0" }}>
+                      {file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"}
+                    </span>
+                    <span
+                      style={{
+                        overflow: "hidden",
+                        "text-overflow": "ellipsis",
+                        "white-space": "nowrap",
+                      }}
+                    >
+                      {file.file}
+                    </span>
+                    <span style={{ "margin-left": "auto", "flex-shrink": "0", color: muted() }}>
+                      <span style={{ color: "#3fb68b" }}>+{file.additions}</span>{" "}
+                      <span style={{ color: "#e5534b" }}>−{file.deletions}</span>
+                    </span>
+                  </div>
+                )}
+              </For>
+              <Show when={files().length > 12}>
+                <button
+                  type="button"
+                  onClick={() => setExpanded((v) => !v)}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: muted(),
+                    "font-size": "11px",
+                    padding: "4px 6px",
+                    cursor: "pointer",
+                    "text-align": "left",
+                  }}
+                >
+                  {expanded()
+                    ? ctx.t("art.less")
+                    : ctx.t("art.more", { count: files().length - shownFiles().length })}
+                </button>
+              </Show>
+            </Show>
+          </section>
+
+          <section>
+            {heading(ctx.t("artifact.title"))}
+            <Show
+              when={!artifactsDisabled()}
+              fallback={<div style={{ color: faint() }}>{ctx.t("artifact.disabled")}</div>}
+            >
+              <Show
+                when={artifacts().length > 0}
+                fallback={<div style={{ color: faint() }}>{ctx.t("artifact.none")}</div>}
+              >
+                <For each={artifacts()}>
+                  {(artifact) => (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      title={artifact.url}
+                      onClick={() => void openArtifact(artifact)}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = hoverBg()
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = "transparent"
+                      }}
+                      style={{
+                        display: "flex",
+                        "align-items": "center",
+                        gap: "8px",
+                        padding: "4px 6px",
+                        "border-radius": "6px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          "text-overflow": "ellipsis",
+                          "white-space": "nowrap",
+                        }}
+                      >
+                        {artifact.title}
+                      </span>
+                      <span style={{ color: faint(), "margin-left": "auto", "flex-shrink": "0" }}>
+                        {artifact.provider}
+                      </span>
+                    </div>
+                  )}
+                </For>
+              </Show>
+            </Show>
+          </section>
+        </div>
+      )
+    }
+
+    const mainTab: PanelTab = {
+      id: "main",
+      get title() {
+        return ctx.t("panel.title")
+      },
+      pinned: true,
+      closable: false,
+      fallback: true,
+    }
+
+    ctx.add(Panel, {
+      id: "main",
+      region: "side",
+      width: 320,
+      mobile: {
+        get title() {
+          return ctx.t("panel.title")
+        },
+        order: 45,
+        kind: "tab",
+        icon: "file-tree",
+      },
+      list: () => [mainTab],
+      render: (props) => <PanelView session={() => props.session} screen={props.screen} />,
+    })
+
+    ctx.add(Command, (): CommandShape => ({
+      id: "toggle",
+      get title() {
+        return ctx.t("command.toggle")
+      },
+      get group() {
+        return ctx.t("command.group")
+      },
+      section: "session",
+      keywords: "overview subagents artifacts environment panel",
+      slash: { name: "qoderpanel" },
+      get enabled() {
+        return !!ctx.sessions.current()
+      },
+      run: () => {
+        const session = ctx.sessions.current()
+        if (session) ctx.layout.toggle(`${ctx.id}:main`, session)
+      },
+    }))
+
+    ctx.add(MenuItem, (): MenuItemShape => {
+      const session = ctx.sessions.current()
+      return {
+        menu: "session.panel",
+        id: "open",
+        get title() {
+          return ctx.t("menu.open")
+        },
+        icon: "folder",
+        order: 45,
+        opened: !!session && ctx.layout.state(`${ctx.id}:main`, session) !== "closed",
+        run: () => {
+          const current = ctx.sessions.current()
+          if (current) ctx.layout.open(`${ctx.id}:main`, current)
+        },
+      }
+    })
+
+    // Bring the Overview tab back after the built-in browser pane (opened for
+    // an artifact) is collapsed: either the pane detaches, or the side region
+    // it lives in closes. One-shot per artifact open, so manually closing the
+    // region afterwards is still respected.
+    createEffect(() => {
+      const session = ctx.sessions.current()
+      if (!session) return
+      const live = ctx.use(Browser)()
+      const attached = live.status === "active" ? live.value.attached(session) : false
+      const opened = ctx.layout.side.opened(session)
+      const state = ctx.layout.state(`${ctx.id}:main`, session)
+      if (trackedKey !== session.key) {
+        trackedKey = session.key
+        prevOpened = opened
+        prevAttached = attached
+        return
+      }
+      const browserGone = prevAttached && !attached
+      const regionClosed = prevOpened && !opened
+      prevOpened = opened
+      prevAttached = attached
+      if (browserRestoreKey !== session.key) return
+      if (!browserGone && !regionClosed) return
+      browserRestoreKey = null
+      if (state !== "visible") ctx.layout.open(`${ctx.id}:main`, session)
+    })
+  },
+})
