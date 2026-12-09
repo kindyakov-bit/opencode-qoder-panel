@@ -6,6 +6,8 @@ to hunt for into one pinned tab in the side strip:
 
 ![Overview panel](docs/screenshot.png)
 
+*Mockup with illustrative data.*
+
 - **Memory** — the latest compaction summary of the current session, rendered
   as readable text (headings, lists, inline code), fetched from the server so
   it survives restarts.
@@ -42,7 +44,35 @@ to hunt for into one pinned tab in the side strip:
   back when the browser pane is collapsed.
 
 Section headings are clickable to collapse/expand a section; the collapsed
-state persists across sessions and restarts.
+state persists across sessions and restarts. The panel also opens itself
+once in a brand-new session (after your first message creates it).
+
+### What it can and cannot do
+
+Can:
+
+- Track several usage providers at once (OpenRouter / OpenCode / Zen chips).
+- Auto-detect OpenRouter and Zen keys from OpenCode's active credentials —
+  keys are used only in the request header, never logged or stored by the
+  auto-detection path. Manual override keys are stored only in the plugin's
+  local store on your machine.
+- Show OpenCode Go/workspace meters and budgets whenever the server returns
+  them, and Zen Console daily totals when a suitable `oc_sk_` key is present.
+
+Cannot (upstream limits, not panel bugs):
+
+- Show an exact remaining quota for free OpenCode Zen models — those limits
+  are unpublished and change with capacity; the local counter is approximate
+  (this install, recent sessions, UTC day) and has no limit to compare to.
+- Show OpenRouter per-minute remaining or the account balance with a regular
+  key — the API returns the daily free counter and per-key spend/caps;
+  balance needs a management key.
+- Show Zen Console usage without an owner/admin `oc_sk_` key that has
+  Usage › Read permission (members get 403 from that API).
+- Appear on the draft/new-chat screen before the first message creates a
+  session — panels only exist on mounted session screens.
+- Track server-side usage for arbitrary other providers — only the three
+  sources above are implemented.
 
 The tab is `pinned`, so it stays in the side strip across sessions and
 restarts. UI strings follow the app locale (English and Russian included).
