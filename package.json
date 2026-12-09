@@ -1,6 +1,6 @@
 {
   "name": "opencode-qoder-panel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Qoder-style overview side panel for OpenCode Desktop: compaction memory, context usage, subagents, skills & MCP, changed files with commit, and artifacts.",
   "license": "MIT",
   "repository": {
