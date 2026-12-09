@@ -79,6 +79,9 @@ const messages = {
     "commit.failedDesc": "Changes are still in the tree — check the shell entry in Subagents",
     "context.title": "Context",
     "context.compactions": "Compactions: {{count}}",
+    "context.compactNow": "Compact now",
+    "context.compacting": "Compacting…",
+    "context.compactFailed": "Compaction could not be started",
     "context.left": "{{used}} / {{limit}} · {{percent}}% left until compaction",
     "context.noTrigger": "{{used}} / {{limit}} tokens",
     "sub.waiting": "waiting for permission",
@@ -176,6 +179,9 @@ const messages = {
     "commit.failedDesc": "Изменения всё ещё в дереве — смотри shell-запись в «Субагентах»",
     "context.title": "Контекст",
     "context.compactions": "Компакций: {{count}}",
+    "context.compactNow": "Компактизировать",
+    "context.compacting": "Компакция…",
+    "context.compactFailed": "Не удалось запустить компакцию",
     "context.left": "{{used}} / {{limit}} · до компактизации осталось {{percent}}%",
     "context.noTrigger": "{{used}} / {{limit}} токенов",
     "sub.waiting": "ждёт разрешения",
@@ -294,6 +300,7 @@ export default Plugin.define({
       const [memoryCompleted, setMemoryCompleted] =
         createSignal<SessionMessageCompactionCompleted | undefined>(undefined)
       const [memoryRunning, setMemoryRunning] = createSignal(false)
+      const [compacting, setCompacting] = createSignal(false)
       const [contextInfo, setContextInfo] = createSignal<SessionContextUsageInfo | undefined>(
         undefined,
       )
@@ -699,6 +706,25 @@ export default Plugin.define({
         if (next.length === 0) return
         ctx.stores.usagePrefs.set({ provider: next.join(",") })
         refreshUsage(true)
+      }
+
+      const compactNow = async () => {
+        if (compacting() || memoryRunning()) return
+        setCompacting(true)
+        try {
+          await props.session().server.client.session.compact({
+            sessionID: props.session().id,
+          })
+          for (const delay of [1500, 4000]) {
+            await new Promise((resolve) => setTimeout(resolve, delay))
+            void refreshMemory()
+            void refreshContext()
+          }
+        } catch {
+          ctx.toast.show({ title: ctx.t("context.compactFailed"), variant: "error" })
+        } finally {
+          setCompacting(false)
+        }
       }
 
       const fmtUSD = (n: number) => `$${n.toFixed(2)}`
@@ -1376,11 +1402,33 @@ export default Plugin.define({
                     }}
                   >
                     {heading(ctx.t("context.title"), "context")}
-                    <Show when={info().compactionCount > 0}>
-                      <div style={{ color: faint(), "font-size": "10px", "margin-bottom": "6px" }}>
-                        {ctx.t("context.compactions", { count: info().compactionCount })}
-                      </div>
-                    </Show>
+                    <div
+                      style={{
+                        display: "flex",
+                        "align-items": "center",
+                        gap: "6px",
+                        "margin-bottom": "6px",
+                      }}
+                    >
+                      <Show when={info().compactionCount > 0}>
+                        <div style={{ color: faint(), "font-size": "10px" }}>
+                          {ctx.t("context.compactions", { count: info().compactionCount })}
+                        </div>
+                      </Show>
+                      <button
+                        type="button"
+                        disabled={compacting() || memoryRunning()}
+                        onClick={() => void compactNow()}
+                        style={{
+                          ...orButtonStyle,
+                          cursor: compacting() || memoryRunning() ? "default" : "pointer",
+                        }}
+                      >
+                        {compacting() || memoryRunning()
+                          ? ctx.t("context.compacting")
+                          : ctx.t("context.compactNow")}
+                      </button>
+                    </div>
                   </div>
                   <Show when={!collapsed("context")}>
                   <Show when={info().window.model?.id}>
