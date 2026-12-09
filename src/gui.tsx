@@ -179,6 +179,27 @@ const messages = {
 
 const OpenRouterPrefs = Schema.Struct({ key: Schema.String })
 
+// Which panel sections the user collapsed; persisted across restarts.
+const SectionPrefs = Schema.Struct({
+  memory: Schema.Boolean,
+  context: Schema.Boolean,
+  openRouter: Schema.Boolean,
+  environment: Schema.Boolean,
+  subagents: Schema.Boolean,
+  skillsMcp: Schema.Boolean,
+  changedFiles: Schema.Boolean,
+  artifacts: Schema.Boolean,
+})
+type SectionKey =
+  | "memory"
+  | "context"
+  | "openRouter"
+  | "environment"
+  | "subagents"
+  | "skillsMcp"
+  | "changedFiles"
+  | "artifacts"
+
 // Subset of OpenRouter's GET /api/v1/key response that the panel shows.
 type OpenRouterKeyData = {
   usage?: number
@@ -194,6 +215,16 @@ export default Plugin.define({
   i18n: messages,
   stores: {
     openRouter: Store.global(OpenRouterPrefs, { key: "" }),
+    panelSections: Store.global(SectionPrefs, {
+      memory: false,
+      context: false,
+      openRouter: false,
+      environment: false,
+      subagents: false,
+      skillsMcp: false,
+      changedFiles: false,
+      artifacts: false,
+    }),
   },
   setup(ctx) {
     // The built-in browser pane takes over the side region. When it goes away
@@ -817,16 +848,43 @@ export default Plugin.define({
         return blocks
       }
 
-      const heading = (text: string) => (
+      const collapsed = (key: SectionKey) => ctx.stores.panelSections.value[key]
+      const toggleSection = (key: SectionKey) =>
+        ctx.stores.panelSections.update((draft) => {
+          draft[key] = !draft[key]
+        })
+
+      const heading = (text: string, key?: SectionKey) => (
         <div
+          role={key ? "button" : undefined}
+          tabIndex={key ? 0 : undefined}
+          title={key ? text : undefined}
+          onClick={key ? () => toggleSection(key) : undefined}
+          onKeyDown={
+            key
+              ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    toggleSection(key)
+                  }
+                }
+              : undefined
+          }
           style={{
             "font-size": "10px",
             "letter-spacing": "0.08em",
             "text-transform": "uppercase",
             color: faint(),
             "margin-bottom": "6px",
+            cursor: key ? "pointer" : "default",
+            "user-select": key ? "none" : undefined,
           }}
         >
+          <Show when={key}>
+            <span style={{ display: "inline-block", width: "11px" }}>
+              {key && collapsed(key) ? "▸" : "▾"}
+            </span>
+          </Show>
           {text}
         </div>
       )
@@ -893,11 +951,12 @@ export default Plugin.define({
           }}
         >
           <section>
+            {heading(ctx.t("mem.title"), "memory")}
+            <Show when={!collapsed("memory")}>
             <Show
               when={memoryCompleted()}
               fallback={
                 <div>
-                  {heading(ctx.t("mem.title"))}
                   <div style={{ color: faint() }}>
                     {memoryRunning() ? ctx.t("mem.running") : ctx.t("mem.none")}
                   </div>
@@ -910,22 +969,11 @@ export default Plugin.define({
                     style={{
                       display: "flex",
                       "align-items": "baseline",
-                      "justify-content": "space-between",
+                      "justify-content": "flex-end",
                       gap: "8px",
                       "margin-bottom": "6px",
                     }}
                   >
-                    <div
-                      style={{
-                        "font-size": "10px",
-                        "letter-spacing": "0.08em",
-                        "text-transform": "uppercase",
-                        color: faint(),
-                        "flex-shrink": "0",
-                      }}
-                    >
-                      {ctx.t("mem.title")}
-                    </div>
                     <div
                       style={{
                         color: faint(),
@@ -959,6 +1007,7 @@ export default Plugin.define({
                 </div>
               )}
             </Show>
+            </Show>
           </section>
 
           <Show when={contextInfo()}>
@@ -984,13 +1033,14 @@ export default Plugin.define({
                       "justify-content": "space-between",
                     }}
                   >
-                    {heading(ctx.t("context.title"))}
+                    {heading(ctx.t("context.title"), "context")}
                     <Show when={info().compactionCount > 0}>
                       <div style={{ color: faint(), "font-size": "10px", "margin-bottom": "6px" }}>
                         {ctx.t("context.compactions", { count: info().compactionCount })}
                       </div>
                     </Show>
                   </div>
+                  <Show when={!collapsed("context")}>
                   <Show when={info().window.model?.id}>
                     {(model) => (
                       <div style={{ color: muted(), "margin-bottom": "4px" }}>{model()}</div>
@@ -1037,13 +1087,15 @@ export default Plugin.define({
                       </For>
                     </div>
                   </Show>
+                  </Show>
                 </section>
               )
             }}
           </Show>
 
           <section>
-            {heading(ctx.t("or.title"))}
+            {heading(ctx.t("or.title"), "openRouter")}
+            <Show when={!collapsed("openRouter")}>
             <Show
               when={orKey() || orInfo() || orAutoUsed()}
               fallback={
@@ -1136,11 +1188,12 @@ export default Plugin.define({
                 }}
               </Show>
             </Show>
+            </Show>
           </section>
 
           <section>
             <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
-              {heading(ctx.t("env.title"))}
+              {heading(ctx.t("env.title"), "environment")}
               <button
                 type="button"
                 onClick={() => {
@@ -1164,6 +1217,7 @@ export default Plugin.define({
                 {ctx.t("env.refresh")}
               </button>
             </div>
+            <Show when={!collapsed("environment")}>
             {envRow(ctx.t("env.project"), projectName)}
             {envRow(ctx.t("env.branch"), () => branch() ?? "—")}
             {envRow(ctx.t("env.location"), () =>
@@ -1208,10 +1262,12 @@ export default Plugin.define({
                 {ctx.t("env.openFolder")}
               </button>
             </div>
+            </Show>
           </section>
 
           <section>
-            {heading(ctx.t("sub.title"))}
+            {heading(ctx.t("sub.title"), "subagents")}
+            <Show when={!collapsed("subagents")}>
             <Show when={pendingCount(props.session().id) > 0}>
               <div
                 style={{
@@ -1339,10 +1395,12 @@ export default Plugin.define({
                 }}
               </For>
             </Show>
+            </Show>
           </section>
 
           <section>
-            {heading(ctx.t("sm.title"))}
+            {heading(ctx.t("sm.title"), "skillsMcp")}
+            <Show when={!collapsed("skillsMcp")}>
             <Show
               when={skillList().length + mcpList().length > 0}
               fallback={<div style={{ color: faint() }}>{ctx.t("sm.none")}</div>}
@@ -1417,11 +1475,12 @@ export default Plugin.define({
                 </For>
               </Show>
             </Show>
+            </Show>
           </section>
 
           <section>
             <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
-              {heading(ctx.t("art.title"))}
+              {heading(ctx.t("art.title"), "changedFiles")}
               <Show when={files().length > 0}>
                 <button
                   type="button"
@@ -1442,6 +1501,7 @@ export default Plugin.define({
                 </button>
               </Show>
             </div>
+            <Show when={!collapsed("changedFiles")}>
             <Show when={files().length > 0}>
               <div style={{ color: faint(), "font-size": "11px", "margin-bottom": "4px" }}>
                 {ctx.t("art.edited", { count: files().length })} · +{totals().add} −{totals().del}
@@ -1512,10 +1572,12 @@ export default Plugin.define({
                 </button>
               </Show>
             </Show>
+            </Show>
           </section>
 
           <section>
-            {heading(ctx.t("artifact.title"))}
+            {heading(ctx.t("artifact.title"), "artifacts")}
+            <Show when={!collapsed("artifacts")}>
             <Show
               when={!artifactsDisabled()}
               fallback={<div style={{ color: faint() }}>{ctx.t("artifact.disabled")}</div>}
@@ -1562,6 +1624,7 @@ export default Plugin.define({
                   )}
                 </For>
               </Show>
+            </Show>
             </Show>
           </section>
         </div>

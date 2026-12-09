@@ -32,6 +32,9 @@ to hunt for into one pinned tab in the side strip:
   OpenCode's built-in browser pane, and the Overview tab automatically comes
   back when the browser pane is collapsed.
 
+Section headings are clickable to collapse/expand a section; the collapsed
+state persists across sessions and restarts.
+
 The tab is `pinned`, so it stays in the side strip across sessions and
 restarts. UI strings follow the app locale (English and Russian included).
 
