@@ -1282,18 +1282,18 @@ export default Plugin.define({
             "box-sizing": "border-box",
           }}
         >
-          <div style={{ display: "flex", "justify-content": "flex-end" }}>
-            <button
-              type="button"
-              title={ctx.t("panel.refreshAllHint")}
-              onClick={refreshAll}
-              style={orButtonStyle}
-            >
-              {ctx.t("panel.refreshAll")}
-            </button>
-          </div>
           <section>
-            {heading(ctx.t("mem.title"), "memory")}
+            <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
+              {heading(ctx.t("mem.title"), "memory")}
+              <button
+                type="button"
+                title={ctx.t("panel.refreshAllHint")}
+                onClick={refreshAll}
+                style={{ ...orButtonStyle, "margin-bottom": "6px" }}
+              >
+                {ctx.t("panel.refreshAll")}
+              </button>
+            </div>
             <Show when={!collapsed("memory")}>
             <Show
               when={memoryCompleted()}
