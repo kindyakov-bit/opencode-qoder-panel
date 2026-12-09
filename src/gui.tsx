@@ -35,6 +35,8 @@ const messages = {
     "env.changes": "Changes",
     "env.noChanges": "No changes",
     "env.refresh": "Refresh",
+    "panel.refreshAll": "↻ Refresh all",
+    "panel.refreshAllHint": "Refresh changed files, context, limits, artifacts and permissions",
     "sub.title": "Subagents",
     "sub.none": "No subagents yet",
     "sub.running": "running",
@@ -130,6 +132,8 @@ const messages = {
     "env.changes": "Изменения",
     "env.noChanges": "Нет изменений",
     "env.refresh": "Обновить",
+    "panel.refreshAll": "↻ Обновить всё",
+    "panel.refreshAllHint": "Обновить изменённые файлы, контекст, лимиты, артефакты и разрешения",
     "sub.title": "Субагенты",
     "sub.none": "Субагентов ещё не было",
     "sub.running": "работает",
@@ -1255,6 +1259,14 @@ export default Plugin.define({
         </>
       )
 
+      const refreshAll = () => {
+        void refreshStatus()
+        void refreshArtifacts()
+        void refreshContext()
+        void refreshUsage(true)
+        syncPermissions(props.session().id)
+      }
+
       return (
         <div
           style={{
@@ -1270,6 +1282,16 @@ export default Plugin.define({
             "box-sizing": "border-box",
           }}
         >
+          <div style={{ display: "flex", "justify-content": "flex-end" }}>
+            <button
+              type="button"
+              title={ctx.t("panel.refreshAllHint")}
+              onClick={refreshAll}
+              style={orButtonStyle}
+            >
+              {ctx.t("panel.refreshAll")}
+            </button>
+          </div>
           <section>
             {heading(ctx.t("mem.title"), "memory")}
             <Show when={!collapsed("memory")}>
@@ -1690,31 +1712,7 @@ export default Plugin.define({
           </section>
 
           <section>
-            <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
-              {heading(ctx.t("env.title"), "environment")}
-              <button
-                type="button"
-                onClick={() => {
-                  void refreshStatus()
-                  void refreshArtifacts()
-                  void refreshContext()
-                  void refreshUsage(true)
-                  syncPermissions(props.session().id)
-                }}
-                style={{
-                  background: "transparent",
-                  border: `1px solid ${line()}`,
-                  "border-radius": "6px",
-                  color: muted(),
-                  "font-size": "11px",
-                  padding: "2px 8px",
-                  cursor: "pointer",
-                  "margin-bottom": "6px",
-                }}
-              >
-                {ctx.t("env.refresh")}
-              </button>
-            </div>
+            {heading(ctx.t("env.title"), "environment")}
             <Show when={!collapsed("environment")}>
             {envRow(ctx.t("env.project"), projectName)}
             {envRow(ctx.t("env.branch"), () => branch() ?? "—")}
