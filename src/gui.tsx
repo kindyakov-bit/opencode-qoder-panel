@@ -95,6 +95,7 @@ const messages = {
     "or.keyPlaceholder": "sk-or-v1-…",
     "or.invalidKey": "Key rejected by OpenRouter (401)",
     "or.networkError": "Could not reach OpenRouter",
+    "or.autoKey": "Key auto-detected from OpenCode",
   },
   ru: {
     "panel.title": "Обзор",
@@ -172,6 +173,7 @@ const messages = {
     "or.keyPlaceholder": "sk-or-v1-…",
     "or.invalidKey": "OpenRouter отклонил ключ (401)",
     "or.networkError": "Не удалось достучаться до OpenRouter",
+    "or.autoKey": "Ключ подхвачен из OpenCode автоматически",
   },
 } as const
 
@@ -217,6 +219,7 @@ export default Plugin.define({
       )
       const [orInfo, setOrInfo] = createSignal<OpenRouterKeyData | undefined>(undefined)
       const [orError, setOrError] = createSignal<"invalid" | "network" | undefined>(undefined)
+      const [orAutoUsed, setOrAutoUsed] = createSignal(false)
       let orLastFetch = 0
 
       const dark = () => ctx.appearance.mode() === "dark"
@@ -312,13 +315,31 @@ export default Plugin.define({
       const orKey = () => ctx.stores.openRouter.value.key.trim()
 
       const refreshOpenRouter = async (force = false) => {
-        const key = orKey()
+        if (!force && Date.now() - orLastFetch < 55_000) return
+        // Manual key wins; otherwise auto-detect the active OpenRouter
+        // credential OpenCode already holds. The auto-detected key is used
+        // only for the request header below — never stored or logged.
+        let key = orKey()
+        let auto = false
         if (!key) {
+          try {
+            const creds = await props.session().server.client.credential.list()
+            const hit = creds.find((c) => c.integrationID === "openrouter" && c.active)
+            if (hit && hit.value.type === "key") {
+              key = hit.value.key.trim()
+              auto = key.length > 0
+            }
+          } catch {
+            // no credential store reachable; fall through to the empty state
+          }
+        }
+        setOrAutoUsed(auto)
+        if (!key) {
+          orLastFetch = Date.now()
           setOrInfo(undefined)
           setOrError(undefined)
           return
         }
-        if (!force && Date.now() - orLastFetch < 55_000) return
         orLastFetch = Date.now()
         try {
           const res = await fetch("https://openrouter.ai/api/v1/key", {
@@ -355,6 +376,9 @@ export default Plugin.define({
         ctx.stores.openRouter.set({ key: "" })
         setOrInfo(undefined)
         setOrError(undefined)
+        setOrAutoUsed(false)
+        orLastFetch = 0
+        void refreshOpenRouter(true)
       }
 
       const fmtUSD = (n: number) => `$${n.toFixed(2)}`
@@ -827,7 +851,13 @@ export default Plugin.define({
       }
 
       const orKeyButtons = () => (
-        <div style={{ display: "flex", gap: "6px", "margin-top": "6px" }}>
+        <>
+          <Show when={orAutoUsed() && !orKey()}>
+            <div style={{ color: faint(), "font-size": "10px", "margin-top": "6px" }}>
+              {ctx.t("or.autoKey")}
+            </div>
+          </Show>
+          <div style={{ display: "flex", gap: "6px", "margin-top": "6px" }}>
           <Show
             when={orKey()}
             fallback={
@@ -843,7 +873,8 @@ export default Plugin.define({
               {ctx.t("or.clearKey")}
             </button>
           </Show>
-        </div>
+          </div>
+        </>
       )
 
       return (
