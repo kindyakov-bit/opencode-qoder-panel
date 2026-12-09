@@ -13,6 +13,8 @@ import type {
   SessionContextUsageInfo,
   SessionInfo,
   SessionMessageCompactionCompleted,
+  UsageLimitsInfo,
+  UsageLimitsMeter,
   VcsFileStatus,
 } from "@opencode/client/promise"
 import { createEffect, createMemo, createSignal, For, Show, onCleanup, on } from "solid-js"
@@ -96,6 +98,22 @@ const messages = {
     "or.invalidKey": "Key rejected by OpenRouter (401)",
     "or.networkError": "Could not reach OpenRouter",
     "or.autoKey": "Key auto-detected from OpenCode",
+    "usage.chooseProvider": "Provider",
+    "usage.pOpenCode": "OpenCode (local + Go)",
+    "usage.pZen": "OpenCode Zen (Console)",
+    "usage.goRolling": "Rolling · 5h",
+    "usage.goWeekly": "Weekly",
+    "usage.goMonthly": "Monthly",
+    "usage.resets": "resets {{time}}",
+    "usage.localToday": "Requests today (local)",
+    "usage.noGo": "No Go/workspace limits",
+    "usage.budget": "Budget",
+    "usage.invalidKey": "Key rejected (401)",
+    "usage.networkError": "Could not reach the service",
+    "zen.todayRequests": "Requests today (Zen)",
+    "zen.noKey": "Zen Console key not set",
+    "zen.keyTitle": "OpenCode Zen Console key",
+    "zen.keyPlaceholder": "oc_sk_…",
   },
   ru: {
     "panel.title": "Обзор",
@@ -174,10 +192,29 @@ const messages = {
     "or.invalidKey": "OpenRouter отклонил ключ (401)",
     "or.networkError": "Не удалось достучаться до OpenRouter",
     "or.autoKey": "Ключ подхвачен из OpenCode автоматически",
+    "usage.chooseProvider": "Провайдер",
+    "usage.pOpenCode": "OpenCode (локально + Go)",
+    "usage.pZen": "OpenCode Zen (Console)",
+    "usage.goRolling": "Скользящее · 5 ч",
+    "usage.goWeekly": "Недельное",
+    "usage.goMonthly": "Месячное",
+    "usage.resets": "сброс {{time}}",
+    "usage.localToday": "Запросы сегодня (локально)",
+    "usage.noGo": "Нет лимитов Go/воркспейса",
+    "usage.budget": "Бюджет",
+    "usage.invalidKey": "Ключ отклонён (401)",
+    "usage.networkError": "Не удалось достучаться до сервиса",
+    "zen.todayRequests": "Запросы сегодня (Zen)",
+    "zen.noKey": "Ключ Zen Console не задан",
+    "zen.keyTitle": "Ключ OpenCode Zen Console",
+    "zen.keyPlaceholder": "oc_sk_…",
   },
 } as const
 
 const OpenRouterPrefs = Schema.Struct({ key: Schema.String })
+
+// Which provider's usage the panel tracks: "openrouter" | "opencode" | "opencode-zen".
+const UsagePrefs = Schema.Struct({ provider: Schema.String })
 
 // Which panel sections the user collapsed; persisted across restarts.
 const SectionPrefs = Schema.Struct({
@@ -215,6 +252,8 @@ export default Plugin.define({
   i18n: messages,
   stores: {
     openRouter: Store.global(OpenRouterPrefs, { key: "" }),
+    zen: Store.global(OpenRouterPrefs, { key: "" }),
+    usagePrefs: Store.global(UsagePrefs, { provider: "openrouter" }),
     panelSections: Store.global(SectionPrefs, {
       memory: false,
       context: false,
@@ -252,6 +291,15 @@ export default Plugin.define({
       const [orError, setOrError] = createSignal<"invalid" | "network" | undefined>(undefined)
       const [orAutoUsed, setOrAutoUsed] = createSignal(false)
       let orLastFetch = 0
+      const [goInfo, setGoInfo] = createSignal<UsageLimitsInfo | undefined>(undefined)
+      const [localToday, setLocalToday] = createSignal<number | undefined>(undefined)
+      let localLastFetch = 0
+      const [zenInfo, setZenInfo] = createSignal<{ requests: number; cost: number } | undefined>(
+        undefined,
+      )
+      const [zenError, setZenError] = createSignal<"invalid" | "network" | undefined>(undefined)
+      const [zenAutoUsed, setZenAutoUsed] = createSignal(false)
+      let zenLastFetch = 0
 
       const dark = () => ctx.appearance.mode() === "dark"
       const ink = () => (dark() ? "#ece9e2" : "#1c1c1a")
@@ -446,6 +494,183 @@ export default Plugin.define({
         void refreshOpenRouter(true)
       }
 
+      const selectedProvider = () => ctx.stores.usagePrefs.value.provider
+      const providerTitle = () =>
+        selectedProvider() === "opencode"
+          ? "OpenCode"
+          : selectedProvider() === "opencode-zen"
+            ? "OpenCode Zen"
+            : "OpenRouter"
+
+      const refreshGo = async () => {
+        const session = props.session()
+        try {
+          const out = await session.server.client.experimental.usage.limits({
+            location: { directory: session.directory },
+          })
+          const next = out.data ?? undefined
+          const sig = (d: UsageLimitsInfo) =>
+            [
+              d.go?.rolling.percent ?? "",
+              d.go?.weekly.percent ?? "",
+              d.go?.monthly.percent ?? "",
+              d.go?.rolling.resetsAt ?? "",
+              d.budgets.map((b) => `${b.spent}/${b.limit}/${b.resetsAt}`).join(","),
+            ].join("|")
+          const prev = goInfo()
+          if (!prev || !next || sig(prev) !== sig(next)) setGoInfo(next)
+        } catch {
+          // keep the last known limits; the periodic refresh retries
+        }
+      }
+
+      // Approximate local count: assistant messages made today (UTC) through
+      // this install with the opencode provider, across recently active
+      // sessions. No server-side limit exists for free Zen models.
+      const refreshLocalToday = async (force = false) => {
+        if (!force && Date.now() - localLastFetch < 55_000) return
+        localLastFetch = Date.now()
+        const session = props.session()
+        const dayStart = Date.UTC(
+          new Date().getUTCFullYear(),
+          new Date().getUTCMonth(),
+          new Date().getUTCDate(),
+        )
+        try {
+          const out = await session.server.client.session.list()
+          const candidates = (out.data ?? [])
+            .filter((s) => (s.time?.updated ?? 0) >= dayStart)
+            .sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
+            .slice(0, 24)
+          let count = 0
+          for (const s of candidates) {
+            const msgs = await session.server.client.message.list({
+              sessionID: s.id,
+              type: "assistant",
+              order: "desc",
+              limit: 300,
+            })
+            for (const m of msgs.data ?? []) {
+              if (m.type !== "assistant") continue
+              if (m.time.created >= dayStart && m.model.providerID === "opencode") count++
+            }
+          }
+          setLocalToday(count)
+        } catch {
+          // keep the last known count; the periodic refresh retries
+        }
+      }
+
+      const zenKey = () => ctx.stores.zen.value.key.trim()
+
+      const refreshZen = async (force = false) => {
+        if (!force && Date.now() - zenLastFetch < 55_000) return
+        zenLastFetch = Date.now()
+        let key = zenKey()
+        let auto = false
+        if (!key) {
+          try {
+            const creds = await props.session().server.client.credential.list()
+            const hit = creds.find((c) => c.integrationID === "opencode" && c.active)
+            if (hit && hit.value.type === "key") {
+              key = hit.value.key.trim()
+              auto = key.length > 0
+            }
+          } catch {
+            // fall through to the not-set state
+          }
+        }
+        setZenAutoUsed(auto)
+        if (!key) {
+          setZenInfo(undefined)
+          setZenError(undefined)
+          return
+        }
+        try {
+          const res = await fetch(
+            "https://opencode.ai/console/api/v2/usage/export?range=7d",
+            { headers: { Authorization: `Bearer ${key}` } },
+          )
+          if (res.status === 401 || res.status === 403) {
+            setZenError("invalid")
+            return
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const text = await res.text()
+          const lines = text.split(/\r?\n/).filter((l) => l.length > 0)
+          const header = (lines[0] ?? "").split(",")
+          const iDay = header.indexOf("day")
+          const iProvider = header.indexOf("provider")
+          const iRequests = header.indexOf("requests")
+          const iCost = header.indexOf("cost_usd")
+          const today = new Date().toISOString().slice(0, 10)
+          let requests = 0
+          let cost = 0
+          for (const line of lines.slice(1)) {
+            const parts = line.split(",")
+            if (iDay < 0 || parts[iDay] !== today) continue
+            if (iProvider >= 0 && parts[iProvider] !== "opencode") continue
+            requests += Number(parts[iRequests] ?? 0) || 0
+            cost += Number(parts[iCost] ?? 0) || 0
+          }
+          const prev = zenInfo()
+          if (!prev || prev.requests !== requests || prev.cost !== cost)
+            setZenInfo({ requests, cost })
+          setZenError(undefined)
+        } catch {
+          setZenError("network")
+        }
+      }
+
+      const setZenKey = async () => {
+        const key = await ctx.dialogs.prompt({
+          title: ctx.t("zen.keyTitle"),
+          placeholder: ctx.t("zen.keyPlaceholder"),
+          secret: true,
+          value: zenKey(),
+          submit: ctx.t("or.setKey"),
+        })
+        if (key === undefined) return
+        ctx.stores.zen.set({ key: key.trim() })
+        zenLastFetch = 0
+        void refreshZen(true)
+      }
+
+      const clearZenKey = () => {
+        ctx.stores.zen.set({ key: "" })
+        setZenInfo(undefined)
+        setZenError(undefined)
+        setZenAutoUsed(false)
+        zenLastFetch = 0
+        void refreshZen(true)
+      }
+
+      const refreshUsage = (force = false) => {
+        const provider = selectedProvider()
+        if (provider === "opencode") {
+          void refreshGo()
+          void refreshLocalToday(force)
+        } else if (provider === "opencode-zen") {
+          void refreshZen(force)
+        } else {
+          void refreshOpenRouter(force)
+        }
+      }
+
+      const chooseProvider = async () => {
+        const picked = await ctx.dialogs.select({
+          title: ctx.t("usage.chooseProvider"),
+          options: [
+            { title: "OpenRouter", value: "openrouter" },
+            { title: ctx.t("usage.pOpenCode"), value: "opencode" },
+            { title: ctx.t("usage.pZen"), value: "opencode-zen" },
+          ],
+        })
+        if (!picked) return
+        ctx.stores.usagePrefs.set({ provider: picked })
+        refreshUsage(true)
+      }
+
       const fmtUSD = (n: number) => `$${n.toFixed(2)}`
 
       const syncPermissions = (sessionID: string) => {
@@ -526,7 +751,7 @@ export default Plugin.define({
             void refreshArtifacts()
             void refreshMemory()
             void refreshContext()
-            void refreshOpenRouter()
+            void refreshUsage()
             syncPermissions(session.id)
             void session.server.data.session.sync(session.id, { children: true }).catch(() => {})
             void session.server.data.location.vcs.sync(session.location).catch(() => {})
@@ -537,7 +762,7 @@ export default Plugin.define({
               void refreshArtifacts()
               void refreshMemory()
               void refreshContext()
-              void refreshOpenRouter()
+              void refreshUsage()
               syncPermissions(session.id)
             }, 10000)
             onCleanup(() => clearInterval(timer))
@@ -977,6 +1202,33 @@ export default Plugin.define({
         </>
       )
 
+      const zenKeyButtons = () => (
+        <>
+          <Show when={zenAutoUsed() && !zenKey()}>
+            <div style={{ color: faint(), "font-size": "10px", "margin-top": "6px" }}>
+              {ctx.t("or.autoKey")}
+            </div>
+          </Show>
+          <div style={{ display: "flex", gap: "6px", "margin-top": "6px" }}>
+          <Show
+            when={zenKey()}
+            fallback={
+              <button type="button" onClick={() => void setZenKey()} style={orButtonStyle}>
+                {ctx.t("or.setKey")}
+              </button>
+            }
+          >
+            <button type="button" onClick={() => void setZenKey()} style={orButtonStyle}>
+              {ctx.t("or.changeKey")}
+            </button>
+            <button type="button" onClick={clearZenKey} style={orButtonStyle}>
+              {ctx.t("or.clearKey")}
+            </button>
+          </Show>
+          </div>
+        </>
+      )
+
       return (
         <div
           style={{
@@ -1136,8 +1388,18 @@ export default Plugin.define({
           </Show>
 
           <section>
-            {heading(ctx.t("or.title"), "openRouter")}
+            <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
+              {heading(providerTitle(), "openRouter")}
+              <button
+                type="button"
+                onClick={() => void chooseProvider()}
+                style={{ ...orButtonStyle, "margin-bottom": "6px" }}
+              >
+                {ctx.t("usage.chooseProvider")}
+              </button>
+            </div>
             <Show when={!collapsed("openRouter")}>
+            <Show when={selectedProvider() === "openrouter"}>
             <Show
               when={orKey() || orInfo() || orAutoUsed()}
               fallback={
@@ -1231,6 +1493,159 @@ export default Plugin.define({
               </Show>
             </Show>
             </Show>
+            <Show when={selectedProvider() === "opencode"}>
+              <div>
+                <Show
+                  when={localToday() !== undefined}
+                  fallback={<div style={{ color: faint() }}>…</div>}
+                >
+                  {envRow(ctx.t("usage.localToday"), () => String(localToday()))}
+                </Show>
+                <Show
+                  when={goInfo()}
+                  fallback={
+                    <div style={{ color: faint(), "margin-top": "4px" }}>
+                      {ctx.t("usage.noGo")}
+                    </div>
+                  }
+                >
+                  {(info) => {
+                    const meterRow = (label: string, m: UsageLimitsMeter) => (
+                      <div style={{ "margin-top": "6px" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            "align-items": "center",
+                            "justify-content": "space-between",
+                            gap: "8px",
+                          }}
+                        >
+                          <span style={{ color: muted() }}>{label}</span>
+                          <span style={{ color: m.limited ? "#e5534b" : muted() }}>
+                            {Math.round(m.percent)}%{m.limited ? " ⚠" : ""}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            height: "6px",
+                            "border-radius": "3px",
+                            background: hoverBg(),
+                            overflow: "hidden",
+                            "margin-top": "4px",
+                          }}
+                        >
+                          <div
+                            style={{
+                              height: "100%",
+                              width: `${Math.min(100, Math.max(0, m.percent))}%`,
+                              background: m.limited ? "#e5534b" : m.percent >= 70 ? "#d29922" : "#3fb68b",
+                              "border-radius": "3px",
+                            }}
+                          />
+                        </div>
+                        <Show when={m.resetsAt > 0}>
+                          <div style={{ color: faint(), "font-size": "10px", "margin-top": "2px" }}>
+                            {ctx.t("usage.resets", {
+                              time: new Date(m.resetsAt).toLocaleString(),
+                            })}
+                          </div>
+                        </Show>
+                      </div>
+                    )
+                    const go = info().go
+                    return (
+                      <div>
+                        <Show when={go}>
+                          {(g) => (
+                            <div>
+                              {meterRow(ctx.t("usage.goRolling"), g().rolling)}
+                              {meterRow(ctx.t("usage.goWeekly"), g().weekly)}
+                              {meterRow(ctx.t("usage.goMonthly"), g().monthly)}
+                            </div>
+                          )}
+                        </Show>
+                        <For each={info().budgets}>
+                          {(b) => (
+                            <div style={{ "margin-top": "6px" }}>
+                              {envRow(
+                                ctx.t("usage.budget"),
+                                () => `${fmtUSD(b.spent)} / ${fmtUSD(b.limit)}`,
+                              )}
+                              <div
+                                style={{
+                                  height: "6px",
+                                  "border-radius": "3px",
+                                  background: hoverBg(),
+                                  overflow: "hidden",
+                                  "margin-top": "2px",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    height: "100%",
+                                    width: `${b.limit > 0 ? Math.min(100, (b.spent / b.limit) * 100) : 0}%`,
+                                    background:
+                                      b.limit > 0 && b.spent >= b.limit
+                                        ? "#e5534b"
+                                        : b.limit > 0 && b.spent / b.limit >= 0.7
+                                          ? "#d29922"
+                                          : "#3fb68b",
+                                    "border-radius": "3px",
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    )
+                  }}
+                </Show>
+              </div>
+            </Show>
+            <Show when={selectedProvider() === "opencode-zen"}>
+              <Show
+                when={zenKey() || zenInfo() || zenAutoUsed()}
+                fallback={
+                  <div>
+                    <div style={{ color: faint() }}>{ctx.t("zen.noKey")}</div>
+                    {zenKeyButtons()}
+                  </div>
+                }
+              >
+                <Show
+                  when={zenInfo()}
+                  fallback={
+                    <div>
+                      <Show
+                        when={zenError()}
+                        fallback={<div style={{ color: faint() }}>…</div>}
+                      >
+                        {(err) => (
+                          <div style={{ color: "#e5534b" }}>
+                            {err() === "invalid"
+                              ? ctx.t("usage.invalidKey")
+                              : ctx.t("usage.networkError")}
+                          </div>
+                        )}
+                      </Show>
+                      {zenKeyButtons()}
+                    </div>
+                  }
+                >
+                  {(info) => (
+                    <div>
+                      {envRow(ctx.t("zen.todayRequests"), () => String(info().requests))}
+                      <Show when={info().cost > 0}>
+                        {envRow(ctx.t("or.spentToday"), () => fmtUSD(info().cost))}
+                      </Show>
+                      {zenKeyButtons()}
+                    </div>
+                  )}
+                </Show>
+              </Show>
+            </Show>
+            </Show>
           </section>
 
           <section>
@@ -1242,7 +1657,7 @@ export default Plugin.define({
                   void refreshStatus()
                   void refreshArtifacts()
                   void refreshContext()
-                  void refreshOpenRouter(true)
+                  void refreshUsage(true)
                   syncPermissions(props.session().id)
                 }}
                 style={{

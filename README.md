@@ -12,14 +12,22 @@ to hunt for into one pinned tab in the side strip:
 - **Context** — model, a usage bar up to the auto-compaction trigger, how much
   is left until compaction, the compaction count, and the top context buckets
   (files, compaction summary, tool catalog, chat, …).
-- **OpenRouter** *(optional)* — usage shown adaptively from
-  `GET openrouter.ai/api/v1/key`: free-tier users see today's free-request
-  counter (`used / limit`, resets at UTC midnight) with a bar; once something
-  was actually spent, money rows appear instead — spent today and the
-  remaining key-limit/budget. The key is auto-detected from OpenCode's active
-  OpenRouter credential when present (used only for the request header, never
-  stored); you can also paste a manual override key, stored only in the
-  plugin's local store on your machine, never in this repo.
+- **Usage provider** *(optional)* — pick which provider's usage the panel
+  tracks (button in the section header; choice persists):
+  - *OpenRouter* — from `GET openrouter.ai/api/v1/key`, adaptively: free-tier
+    users see today's free-request counter (`used / limit`, resets at UTC
+    midnight) with a bar; once something was actually spent, money rows appear
+    instead — spent today and the remaining key-limit/budget. The key is
+    auto-detected from OpenCode's active OpenRouter credential when present
+    (used only for the request header, never stored); a manual override key
+    can be pasted instead (stored only in the plugin's local store).
+  - *OpenCode (local + Go)* — Go/workspace limit meters and budgets from the
+    server's `experimental.usage.limits` when present, plus an approximate
+    local count of today's `opencode`-provider requests across recent
+    sessions on this machine (free Zen models publish no fixed limit).
+  - *OpenCode Zen (Console)* — today's request count and cost from the
+    Console usage-export API (`oc_sk_` key with Usage › Read; auto-detected
+    from OpenCode's `opencode` credential when present, or paste it manually).
 - **Environment** — project, branch, location, change stats, plus quick
   actions: copy project path and open the project folder.
 - **Subagents** — descendant sessions with live status; a session waiting on a
