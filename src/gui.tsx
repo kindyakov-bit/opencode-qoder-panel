@@ -273,6 +273,7 @@ export default Plugin.define({
     let trackedKey: string | undefined
     let prevOpened = false
     let prevAttached = false
+    const autoOpenedKeys = new Set<string>()
 
     const PanelView = (props: { session: () => MountedSession; screen: SessionScreen }) => {
       const [files, setFiles] = createSignal<readonly VcsFileStatus[]>([])
@@ -2169,6 +2170,26 @@ export default Plugin.define({
         trackedKey = session.key
         prevOpened = opened
         prevAttached = attached
+        // Auto-open once in a brand-new session: a draft has no mounted
+        // session yet (so no panel), and a freshly created session starts
+        // with the side region closed. Manual closes afterwards are respected
+        // because this only runs on the first sight of each session, and only
+        // for sessions created moments ago — returning to an old session keeps
+        // whatever layout it had stored.
+        if (!autoOpenedKeys.has(session.key)) {
+          const info = session.server.data.session.get(session.id)
+          if (info) {
+            autoOpenedKeys.add(session.key)
+            const created = info.time?.created ?? 0
+            if (
+              created > 0 &&
+              Date.now() - created < 5 * 60_000 &&
+              (state === "closed" || state === "active")
+            ) {
+              ctx.layout.open(`${ctx.id}:main`, session)
+            }
+          }
+        }
         return
       }
       const browserGone = prevAttached && !attached
