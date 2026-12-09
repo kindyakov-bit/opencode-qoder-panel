@@ -294,6 +294,7 @@ export default Plugin.define({
       let orLastFetch = 0
       const [goInfo, setGoInfo] = createSignal<UsageLimitsInfo | undefined>(undefined)
       const [localToday, setLocalToday] = createSignal<number | undefined>(undefined)
+      const [localFailed, setLocalFailed] = createSignal(false)
       let localLastFetch = 0
       const [zenInfo, setZenInfo] = createSignal<{ requests: number; cost: number } | undefined>(
         undefined,
@@ -545,20 +546,36 @@ export default Plugin.define({
             .slice(0, 24)
           let count = 0
           for (const s of candidates) {
-            const msgs = await session.server.client.message.list({
-              sessionID: s.id,
-              type: "assistant",
-              order: "desc",
-              limit: 300,
-            })
-            for (const m of msgs.data ?? []) {
-              if (m.type !== "assistant") continue
-              if (m.time.created >= dayStart && m.model.providerID === "opencode") count++
+            // The server caps limit at 200; page older messages via the
+            // cursor (order only on the first page), deduping the overlap
+            // the cursor returns, until we leave today.
+            const seen = new Set<string>()
+            let cursor: string | undefined
+            for (let page = 0; page < 8; page++) {
+              const msgs = await session.server.client.message.list({
+                sessionID: s.id,
+                type: "assistant",
+                limit: 200,
+                ...(page === 0 ? { order: "desc" as const } : {}),
+                ...(cursor ? { cursor } : {}),
+              })
+              const data = msgs.data ?? []
+              if (data.length === 0) break
+              for (const m of data) {
+                if (m.type !== "assistant" || seen.has(m.id)) continue
+                seen.add(m.id)
+                if (m.time.created >= dayStart && m.model.providerID === "opencode") count++
+              }
+              const last = data[data.length - 1]
+              if (!last || last.time.created < dayStart) break
+              cursor = msgs.cursor?.next ?? undefined
+              if (!cursor) break
             }
           }
           setLocalToday(count)
+          setLocalFailed(false)
         } catch {
-          // keep the last known count; the periodic refresh retries
+          setLocalFailed(true)
         }
       }
 
@@ -1498,7 +1515,14 @@ export default Plugin.define({
               <div>
                 <Show
                   when={localToday() !== undefined}
-                  fallback={<div style={{ color: faint() }}>…</div>}
+                  fallback={
+                    <Show
+                      when={localFailed()}
+                      fallback={<div style={{ color: faint() }}>…</div>}
+                    >
+                      <div style={{ color: "#e5534b" }}>{ctx.t("usage.networkError")}</div>
+                    </Show>
+                  }
                 >
                   {envRow(ctx.t("usage.localToday"), () => String(localToday()))}
                 </Show>
