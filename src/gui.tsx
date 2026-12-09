@@ -153,10 +153,10 @@ const messages = {
 export default Plugin.define({
   i18n: messages,
   setup(ctx) {
-    // When an artifact opens in the built-in browser pane, that pane takes over
-    // the side region. Remember the session so we can bring our tab back when
-    // the browser pane goes away (see the watcher at the end of setup).
-    let browserRestoreKey: string | null = null
+    // The built-in browser pane takes over the side region. When it goes away
+    // (its tab is closed with the X, or the region is collapsed over it), the
+    // host closes the whole region instead of falling back to our pinned tab;
+    // the watcher at the end of setup brings Overview back in that case.
     let trackedKey: string | undefined
     let prevOpened = false
     let prevAttached = false
@@ -460,7 +460,6 @@ export default Plugin.define({
           const live = ctx.use(Browser)()
           if (live.status === "active" && live.value.canOpen(session, url)) {
             live.value.open(session, url)
-            browserRestoreKey = session.key
             return
           }
         } catch {
@@ -1374,10 +1373,12 @@ export default Plugin.define({
       }
     })
 
-    // Bring the Overview tab back after the built-in browser pane (opened for
-    // an artifact) is collapsed: either the pane detaches, or the side region
-    // it lives in closes. One-shot per artifact open, so manually closing the
-    // region afterwards is still respected.
+    // Bring the Overview tab back whenever the built-in browser pane goes
+    // away, however it was opened (artifact click, a link, the agent): either
+    // the pane detaches / its last tab is closed with the X, or the side
+    // region it lives in closes while it is showing. Manually closing the
+    // region while Overview itself is showing is still respected, because
+    // then the browser is not attached.
     createEffect(() => {
       const session = ctx.sessions.current()
       if (!session) return
@@ -1392,12 +1393,10 @@ export default Plugin.define({
         return
       }
       const browserGone = prevAttached && !attached
-      const regionClosed = prevOpened && !opened
+      const regionClosedOverBrowser = prevAttached && prevOpened && !opened
       prevOpened = opened
       prevAttached = attached
-      if (browserRestoreKey !== session.key) return
-      if (!browserGone && !regionClosed) return
-      browserRestoreKey = null
+      if (!browserGone && !regionClosedOverBrowser) return
       if (state !== "visible") ctx.layout.open(`${ctx.id}:main`, session)
     })
   },
