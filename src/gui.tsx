@@ -1495,6 +1495,7 @@ export default Plugin.define({
             >
               <Show
                 when={orInfo()}
+                keyed
                 fallback={
                   <div>
                     <Show
@@ -1512,7 +1513,7 @@ export default Plugin.define({
                 }
               >
                 {(info) => {
-                  const data = info()
+                  const data = info
                   const free = data.free_model_daily_requests
                   const spentToday = data.usage_daily ?? 0
                   const spentTotal = data.usage ?? 0
@@ -1594,6 +1595,7 @@ export default Plugin.define({
                 </Show>
                 <Show
                   when={goInfo()}
+                  keyed
                   fallback={
                     <div style={{ color: faint(), "margin-top": "4px" }}>
                       {ctx.t("usage.noGo")}
@@ -1643,7 +1645,7 @@ export default Plugin.define({
                         </Show>
                       </div>
                     )
-                    const go = info().go
+                    const go = info.go
                     return (
                       <div>
                         <Show when={go}>
@@ -1655,7 +1657,7 @@ export default Plugin.define({
                             </div>
                           )}
                         </Show>
-                        <For each={info().budgets}>
+                        <For each={info.budgets}>
                           {(b) => (
                             <div style={{ "margin-top": "6px" }}>
                               {envRow(
