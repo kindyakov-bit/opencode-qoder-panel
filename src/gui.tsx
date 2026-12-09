@@ -1334,31 +1334,11 @@ export default Plugin.define({
               {(completed) => (
                 <div>
                   <div
-                    style={{
-                      display: "flex",
-                      "align-items": "baseline",
-                      "justify-content": "flex-end",
-                      gap: "8px",
-                      "margin-bottom": "6px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        color: faint(),
-                        "font-size": "10px",
-                        overflow: "hidden",
-                        "text-overflow": "ellipsis",
-                        "white-space": "nowrap",
-                      }}
-                    >
-                      {ctx.t("mem.updated", {
-                        time: new Date(completed().time.created).toLocaleString(),
-                      })}
-                      {" · "}
-                      {completed().reason === "manual" ? ctx.t("mem.manual") : ctx.t("mem.auto")}
-                    </div>
-                  </div>
-                  <div
+                    title={`${ctx.t("mem.updated", {
+                      time: new Date(completed().time.created).toLocaleString(),
+                    })} · ${
+                      completed().reason === "manual" ? ctx.t("mem.manual") : ctx.t("mem.auto")
+                    }`}
                     style={{
                       "font-size": "12px",
                       "line-height": "1.55",
