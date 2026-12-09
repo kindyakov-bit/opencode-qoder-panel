@@ -1045,7 +1045,7 @@ export default Plugin.define({
           <section>
             {heading(ctx.t("or.title"))}
             <Show
-              when={orKey()}
+              when={orKey() || orInfo() || orAutoUsed()}
               fallback={
                 <div>
                   <div style={{ color: faint() }}>{ctx.t("or.noKey")}</div>
