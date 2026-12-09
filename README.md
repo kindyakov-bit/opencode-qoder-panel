@@ -12,6 +12,12 @@ to hunt for into one pinned tab in the side strip:
 - **Context** — model, a usage bar up to the auto-compaction trigger, how much
   is left until compaction, the compaction count, and the top context buckets
   (files, compaction summary, tool catalog, chat, …).
+- **OpenRouter** *(optional)* — paste your OpenRouter API key once (stored only
+  in the plugin's local store on your machine, never in this repo) and the
+  panel shows usage adaptively: free-tier users see today's free-request
+  counter (`used / limit`, resets at UTC midnight) with a bar; once something
+  was actually spent, money rows appear instead — spent today and the
+  remaining key-limit/budget. Remove the key any time from the section.
 - **Environment** — project, branch, location, change stats, plus quick
   actions: copy project path and open the project folder.
 - **Subagents** — descendant sessions with live status; a session waiting on a

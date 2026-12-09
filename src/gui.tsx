@@ -1,4 +1,5 @@
-import { Plugin, Panel, Command, MenuItem } from "@opencode/plugin/gui"
+import { Plugin, Panel, Command, MenuItem, Store } from "@opencode/plugin/gui"
+import { Schema } from "effect"
 import type {
   Command as CommandShape,
   MenuItem as MenuItemShape,
@@ -82,6 +83,18 @@ const messages = {
     "env.openFolder": "Open folder",
     "env.copied": "Path copied",
     "env.folderFallback": "Folder could not be opened — path copied instead",
+    "or.title": "OpenRouter",
+    "or.freeToday": "Free requests today",
+    "or.spentToday": "Spent today",
+    "or.limitLeft": "Key limit left",
+    "or.noKey": "OpenRouter key not set",
+    "or.setKey": "Set key",
+    "or.changeKey": "Change key",
+    "or.clearKey": "Remove key",
+    "or.keyTitle": "OpenRouter API key",
+    "or.keyPlaceholder": "sk-or-v1-…",
+    "or.invalidKey": "Key rejected by OpenRouter (401)",
+    "or.networkError": "Could not reach OpenRouter",
   },
   ru: {
     "panel.title": "Обзор",
@@ -147,11 +160,39 @@ const messages = {
     "env.openFolder": "Открыть папку",
     "env.copied": "Путь скопирован",
     "env.folderFallback": "Папка не открылась — путь скопирован",
+    "or.title": "OpenRouter",
+    "or.freeToday": "Free-запросы сегодня",
+    "or.spentToday": "Потрачено сегодня",
+    "or.limitLeft": "Остаток по лимиту ключа",
+    "or.noKey": "Ключ OpenRouter не задан",
+    "or.setKey": "Указать ключ",
+    "or.changeKey": "Сменить ключ",
+    "or.clearKey": "Убрать ключ",
+    "or.keyTitle": "Ключ OpenRouter API",
+    "or.keyPlaceholder": "sk-or-v1-…",
+    "or.invalidKey": "OpenRouter отклонил ключ (401)",
+    "or.networkError": "Не удалось достучаться до OpenRouter",
   },
 } as const
 
+const OpenRouterPrefs = Schema.Struct({ key: Schema.String })
+
+// Subset of OpenRouter's GET /api/v1/key response that the panel shows.
+type OpenRouterKeyData = {
+  usage?: number
+  usage_daily?: number
+  limit?: number | null
+  limit_remaining?: number | null
+  is_free_tier?: boolean
+  free_model_daily_requests?: { used: number; limit: number; remaining: number }
+  effective_budget?: { limit_usd: number; remaining_usd: number; spend_usd: number } | null
+}
+
 export default Plugin.define({
   i18n: messages,
+  stores: {
+    openRouter: Store.global(OpenRouterPrefs, { key: "" }),
+  },
   setup(ctx) {
     // The built-in browser pane takes over the side region. When it goes away
     // (its tab is closed with the X, or the region is collapsed over it), the
@@ -174,6 +215,9 @@ export default Plugin.define({
       const [contextInfo, setContextInfo] = createSignal<SessionContextUsageInfo | undefined>(
         undefined,
       )
+      const [orInfo, setOrInfo] = createSignal<OpenRouterKeyData | undefined>(undefined)
+      const [orError, setOrError] = createSignal<"invalid" | "network" | undefined>(undefined)
+      let orLastFetch = 0
 
       const dark = () => ctx.appearance.mode() === "dark"
       const ink = () => (dark() ? "#ece9e2" : "#1c1c1a")
@@ -260,6 +304,61 @@ export default Plugin.define({
         }
       }
 
+      // OpenRouter usage comes from GET /api/v1/key with the user's own key,
+      // stored only in this plugin's declared store on this machine. The
+      // server never exposes provider credentials to panels. Display adapts:
+      // the free-requests counter shows for free-tier usage, money rows only
+      // once something was actually spent.
+      const orKey = () => ctx.stores.openRouter.value.key.trim()
+
+      const refreshOpenRouter = async (force = false) => {
+        const key = orKey()
+        if (!key) {
+          setOrInfo(undefined)
+          setOrError(undefined)
+          return
+        }
+        if (!force && Date.now() - orLastFetch < 55_000) return
+        orLastFetch = Date.now()
+        try {
+          const res = await fetch("https://openrouter.ai/api/v1/key", {
+            headers: { Authorization: `Bearer ${key}` },
+          })
+          if (res.status === 401) {
+            setOrError("invalid")
+            return
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const body = (await res.json()) as { data?: OpenRouterKeyData }
+          setOrInfo(body.data)
+          setOrError(undefined)
+        } catch {
+          setOrError("network")
+        }
+      }
+
+      const setOpenRouterKey = async () => {
+        const key = await ctx.dialogs.prompt({
+          title: ctx.t("or.keyTitle"),
+          placeholder: ctx.t("or.keyPlaceholder"),
+          secret: true,
+          value: orKey(),
+          submit: ctx.t("or.setKey"),
+        })
+        if (key === undefined) return
+        ctx.stores.openRouter.set({ key: key.trim() })
+        orLastFetch = 0
+        void refreshOpenRouter(true)
+      }
+
+      const clearOpenRouterKey = () => {
+        ctx.stores.openRouter.set({ key: "" })
+        setOrInfo(undefined)
+        setOrError(undefined)
+      }
+
+      const fmtUSD = (n: number) => `$${n.toFixed(2)}`
+
       const syncPermissions = (sessionID: string) => {
         void props.session().server.data.session.permission.sync(sessionID).catch(() => {})
       }
@@ -332,6 +431,7 @@ export default Plugin.define({
         void refreshArtifacts()
         void refreshMemory()
         void refreshContext()
+        void refreshOpenRouter()
         syncPermissions(session.id)
         void session.server.data.session.sync(session.id, { children: true }).catch(() => {})
         void session.server.data.location.vcs.sync(session.location).catch(() => {})
@@ -342,6 +442,7 @@ export default Plugin.define({
           void refreshArtifacts()
           void refreshMemory()
           void refreshContext()
+          void refreshOpenRouter()
           syncPermissions(session.id)
         }, 10000)
         onCleanup(() => clearInterval(timer))
@@ -715,6 +816,36 @@ export default Plugin.define({
         </div>
       )
 
+      const orButtonStyle = {
+        background: "transparent",
+        border: `1px solid ${line()}`,
+        "border-radius": "6px",
+        color: muted(),
+        "font-size": "11px",
+        padding: "2px 8px",
+        cursor: "pointer",
+      }
+
+      const orKeyButtons = () => (
+        <div style={{ display: "flex", gap: "6px", "margin-top": "6px" }}>
+          <Show
+            when={orKey()}
+            fallback={
+              <button type="button" onClick={() => void setOpenRouterKey()} style={orButtonStyle}>
+                {ctx.t("or.setKey")}
+              </button>
+            }
+          >
+            <button type="button" onClick={() => void setOpenRouterKey()} style={orButtonStyle}>
+              {ctx.t("or.changeKey")}
+            </button>
+            <button type="button" onClick={clearOpenRouterKey} style={orButtonStyle}>
+              {ctx.t("or.clearKey")}
+            </button>
+          </Show>
+        </div>
+      )
+
       return (
         <div
           style={{
@@ -881,6 +1012,102 @@ export default Plugin.define({
           </Show>
 
           <section>
+            {heading(ctx.t("or.title"))}
+            <Show
+              when={orKey()}
+              fallback={
+                <div>
+                  <div style={{ color: faint() }}>{ctx.t("or.noKey")}</div>
+                  {orKeyButtons()}
+                </div>
+              }
+            >
+              <Show
+                when={orInfo()}
+                fallback={
+                  <div>
+                    <Show
+                      when={orError()}
+                      fallback={<div style={{ color: faint() }}>…</div>}
+                    >
+                      {(err) => (
+                        <div style={{ color: "#e5534b" }}>
+                          {err() === "invalid" ? ctx.t("or.invalidKey") : ctx.t("or.networkError")}
+                        </div>
+                      )}
+                    </Show>
+                    {orKeyButtons()}
+                  </div>
+                }
+              >
+                {(info) => {
+                  const data = info()
+                  const free = data.free_model_daily_requests
+                  const spentToday = data.usage_daily ?? 0
+                  const spentTotal = data.usage ?? 0
+                  const hasSpend = spentToday > 0 || spentTotal > 0
+                  const showFree = free !== undefined && (free.used > 0 || !hasSpend)
+                  const capRemaining = data.effective_budget?.remaining_usd ?? data.limit_remaining
+                  const freeRatio =
+                    free !== undefined && free.limit > 0
+                      ? Math.min(1, free.used / free.limit)
+                      : 0
+                  const freeBarColor =
+                    freeRatio >= 0.9 ? "#e5534b" : freeRatio >= 0.7 ? "#d29922" : "#3fb68b"
+                  return (
+                    <div>
+                      <Show when={showFree ? free : undefined}>
+                        {(f) => (
+                          <div>
+                            <div
+                              style={{
+                                display: "flex",
+                                "align-items": "center",
+                                "justify-content": "space-between",
+                                gap: "8px",
+                              }}
+                            >
+                              <span style={{ color: muted() }}>{ctx.t("or.freeToday")}</span>
+                              <span>
+                                {f().used} / {f().limit}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                height: "6px",
+                                "border-radius": "3px",
+                                background: hoverBg(),
+                                overflow: "hidden",
+                                "margin-top": "4px",
+                              }}
+                            >
+                              <div
+                                style={{
+                                  height: "100%",
+                                  width: `${freeRatio * 100}%`,
+                                  background: freeBarColor,
+                                  "border-radius": "3px",
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </Show>
+                      <Show when={hasSpend}>
+                        {envRow(ctx.t("or.spentToday"), () => fmtUSD(spentToday))}
+                        <Show when={capRemaining !== null && capRemaining !== undefined}>
+                          {envRow(ctx.t("or.limitLeft"), () => fmtUSD(capRemaining ?? 0))}
+                        </Show>
+                      </Show>
+                      {orKeyButtons()}
+                    </div>
+                  )
+                }}
+              </Show>
+            </Show>
+          </section>
+
+          <section>
             <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
               {heading(ctx.t("env.title"))}
               <button
@@ -889,6 +1116,7 @@ export default Plugin.define({
                   void refreshStatus()
                   void refreshArtifacts()
                   void refreshContext()
+                  void refreshOpenRouter(true)
                   syncPermissions(props.session().id)
                 }}
                 style={{
