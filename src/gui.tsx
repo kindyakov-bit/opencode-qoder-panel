@@ -15,7 +15,7 @@ import type {
   SessionMessageCompactionCompleted,
   VcsFileStatus,
 } from "@opencode/client/promise"
-import { createEffect, createMemo, createSignal, For, Show, onCleanup } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show, onCleanup, on } from "solid-js"
 import { Browser } from "@opencode/plugin/gui/browser"
 
 const messages = {
@@ -260,18 +260,21 @@ export default Plugin.define({
       const line = () => (dark() ? "rgba(236,233,226,0.12)" : "rgba(20,20,20,0.10)")
       const hoverBg = () => (dark() ? "rgba(236,233,226,0.06)" : "rgba(20,20,20,0.05)")
 
-      const refreshStatus = async () => {
+      const refreshStatus = async (initial = false) => {
         const session = props.session()
-        setLoading(true)
+        if (initial) setLoading(true)
         try {
           const out = await session.server.client.vcs.status({
             location: { directory: session.directory },
           })
-          setFiles(out.data ?? [])
+          const data = out.data ?? []
+          const sig = (list: readonly VcsFileStatus[]) =>
+            list.map((f) => `${f.file}|${f.status}|${f.additions}|${f.deletions}`).join("\n")
+          if (sig(data) !== sig(files())) setFiles(data)
         } catch {
           // keep the last known list; the refresh button retries
         } finally {
-          setLoading(false)
+          if (initial) setLoading(false)
         }
       }
 
@@ -282,7 +285,12 @@ export default Plugin.define({
             location: { directory: session.directory },
             sessionID: session.id,
           })
-          setArtifacts(out.data ?? [])
+          const data = out.data ?? []
+          const sig = (list: readonly ArtifactInfo[]) =>
+            list
+              .map((a) => `${a.id}|${a.title}|${a.url}|${a.time?.updated ?? a.time?.created ?? 0}`)
+              .join("\n")
+          if (sig(data) !== sig(artifacts())) setArtifacts(data)
           setArtifactsDisabled(false)
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -310,7 +318,14 @@ export default Plugin.define({
             if (!found && message.status === "completed") found = message
           }
           setMemoryRunning(running)
-          setMemoryCompleted(found)
+          const prev = memoryCompleted()
+          const unchanged =
+            prev !== undefined &&
+            found !== undefined &&
+            prev.id === found.id &&
+            prev.summary === found.summary &&
+            prev.time.created === found.time.created
+          if (!unchanged) setMemoryCompleted(found)
         } catch {
           // keep the last known summary; the periodic refresh retries
         }
@@ -328,11 +343,20 @@ export default Plugin.define({
       const refreshContext = async () => {
         const session = props.session()
         try {
-          setContextInfo(
-            await session.server.client.experimental.session.contextUsage({
-              sessionID: session.id,
-            }),
-          )
+          const next = await session.server.client.experimental.session.contextUsage({
+            sessionID: session.id,
+          })
+          const sig = (c: SessionContextUsageInfo) =>
+            [
+              c.window.measured,
+              c.window.limit,
+              c.window.compactionTrigger ?? "",
+              c.compactionCount,
+              c.window.model?.id ?? "",
+              c.buckets.map((b) => `${b.id}:${b.tokens}`).join(","),
+            ].join("|")
+          const prev = contextInfo()
+          if (!prev || sig(prev) !== sig(next)) setContextInfo(next)
         } catch {
           // keep the last known usage; the periodic refresh retries
         }
@@ -382,7 +406,17 @@ export default Plugin.define({
           }
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
           const body = (await res.json()) as { data?: OpenRouterKeyData }
-          setOrInfo(body.data)
+          const sig = (d: OpenRouterKeyData) =>
+            [
+              d.free_model_daily_requests?.used ?? "",
+              d.free_model_daily_requests?.limit ?? "",
+              d.usage_daily ?? "",
+              d.usage ?? "",
+              d.limit_remaining ?? "",
+              d.effective_budget?.remaining_usd ?? "",
+            ].join("|")
+          const prevOr = orInfo()
+          if (!prevOr || !body.data || sig(prevOr) !== sig(body.data)) setOrInfo(body.data)
           setOrError(undefined)
         } catch {
           setOrError("network")
@@ -476,32 +510,40 @@ export default Plugin.define({
         }
       }
 
-      createEffect(() => {
-        const session = props.session()
-        setExpanded(false)
-        setMemoryCompleted(undefined)
-        setMemoryRunning(false)
-        setContextInfo(undefined)
-        void refreshStatus()
-        void refreshArtifacts()
-        void refreshMemory()
-        void refreshContext()
-        void refreshOpenRouter()
-        syncPermissions(session.id)
-        void session.server.data.session.sync(session.id, { children: true }).catch(() => {})
-        void session.server.data.location.vcs.sync(session.location).catch(() => {})
-        void session.server.data.location.skill.sync(session.location).catch(() => {})
-        void session.server.data.location.mcp.server.sync(session.location).catch(() => {})
-        const timer = setInterval(() => {
-          void refreshStatus()
-          void refreshArtifacts()
-          void refreshMemory()
-          void refreshContext()
-          void refreshOpenRouter()
-          syncPermissions(session.id)
-        }, 10000)
-        onCleanup(() => clearInterval(timer))
-      })
+      // Re-run only when the routed session actually changes (by key), not on
+      // every new session object the host pushes during a run — otherwise the
+      // resets below flash Memory/Context empty and the panel visibly twitches.
+      createEffect(
+        on(
+          () => props.session().key,
+          () => {
+            const session = props.session()
+            setExpanded(false)
+            setMemoryCompleted(undefined)
+            setMemoryRunning(false)
+            setContextInfo(undefined)
+            void refreshStatus(true)
+            void refreshArtifacts()
+            void refreshMemory()
+            void refreshContext()
+            void refreshOpenRouter()
+            syncPermissions(session.id)
+            void session.server.data.session.sync(session.id, { children: true }).catch(() => {})
+            void session.server.data.location.vcs.sync(session.location).catch(() => {})
+            void session.server.data.location.skill.sync(session.location).catch(() => {})
+            void session.server.data.location.mcp.server.sync(session.location).catch(() => {})
+            const timer = setInterval(() => {
+              void refreshStatus()
+              void refreshArtifacts()
+              void refreshMemory()
+              void refreshContext()
+              void refreshOpenRouter()
+              syncPermissions(session.id)
+            }, 10000)
+            onCleanup(() => clearInterval(timer))
+          },
+        ),
+      )
 
       const branch = () => {
         const session = props.session()
