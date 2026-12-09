@@ -12,8 +12,9 @@ to hunt for into one pinned tab in the side strip:
 - **Context** — model, a usage bar up to the auto-compaction trigger, how much
   is left until compaction, the compaction count, and the top context buckets
   (files, compaction summary, tool catalog, chat, …).
-- **Usage provider** *(optional)* — pick which provider's usage the panel
-  tracks (button in the section header; choice persists):
+- **Limits** *(optional)* — toggle one or more providers to track at the top
+  of the section (OpenRouter / OpenCode / Zen chips; selection persists, and
+  every enabled provider is shown stacked in the same section):
   - *OpenRouter* — from `GET openrouter.ai/api/v1/key`, adaptively: free-tier
     users see today's free-request counter (`used / limit`, resets at UTC
     midnight) with a bar; once something was actually spent, money rows appear

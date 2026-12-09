@@ -98,6 +98,7 @@ const messages = {
     "or.invalidKey": "Key rejected by OpenRouter (401)",
     "or.networkError": "Could not reach OpenRouter",
     "or.autoKey": "Key auto-detected from OpenCode",
+    "usage.title": "Limits",
     "usage.chooseProvider": "Provider",
     "usage.pOpenCode": "OpenCode (local + Go)",
     "usage.pZen": "OpenCode Zen (Console)",
@@ -192,6 +193,7 @@ const messages = {
     "or.invalidKey": "OpenRouter отклонил ключ (401)",
     "or.networkError": "Не удалось достучаться до OpenRouter",
     "or.autoKey": "Ключ подхвачен из OpenCode автоматически",
+    "usage.title": "Лимиты",
     "usage.chooseProvider": "Провайдер",
     "usage.pOpenCode": "OpenCode (локально + Go)",
     "usage.pZen": "OpenCode Zen (Console)",
@@ -213,8 +215,11 @@ const messages = {
 
 const OpenRouterPrefs = Schema.Struct({ key: Schema.String })
 
-// Which provider's usage the panel tracks: "openrouter" | "opencode" | "opencode-zen".
+// Which providers' usage the panel shows, as a comma-separated list in
+// `provider` (a single id from older versions parses as a one-item list).
 const UsagePrefs = Schema.Struct({ provider: Schema.String })
+const KNOWN_USAGE_PROVIDERS = ["openrouter", "opencode", "opencode-zen"] as const
+type UsageProviderId = (typeof KNOWN_USAGE_PROVIDERS)[number]
 
 // Which panel sections the user collapsed; persisted across restarts.
 const SectionPrefs = Schema.Struct({
@@ -496,13 +501,19 @@ export default Plugin.define({
         void refreshOpenRouter(true)
       }
 
-      const selectedProvider = () => ctx.stores.usagePrefs.value.provider
-      const providerTitle = () =>
-        selectedProvider() === "opencode"
-          ? "OpenCode"
-          : selectedProvider() === "opencode-zen"
-            ? "OpenCode Zen"
-            : "OpenRouter"
+      const selectedProviders = (): UsageProviderId[] => {
+        const parsed = ctx.stores.usagePrefs.value.provider
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s): s is UsageProviderId =>
+            (KNOWN_USAGE_PROVIDERS as readonly string[]).includes(s),
+          )
+        const uniq = [...new Set(parsed)]
+        return uniq.length > 0 ? uniq : ["openrouter"]
+      }
+      const providerSelected = (id: UsageProviderId) => selectedProviders().includes(id)
+      const providerLabel = (id: UsageProviderId) =>
+        id === "opencode" ? "OpenCode" : id === "opencode-zen" ? "Zen" : "OpenRouter"
 
       const refreshGo = async () => {
         const session = props.session()
@@ -664,28 +675,25 @@ export default Plugin.define({
       }
 
       const refreshUsage = (force = false) => {
-        const provider = selectedProvider()
-        if (provider === "opencode") {
-          void refreshGo()
-          void refreshLocalToday(force)
-        } else if (provider === "opencode-zen") {
-          void refreshZen(force)
-        } else {
-          void refreshOpenRouter(force)
+        for (const provider of selectedProviders()) {
+          if (provider === "opencode") {
+            void refreshGo()
+            void refreshLocalToday(force)
+          } else if (provider === "opencode-zen") {
+            void refreshZen(force)
+          } else {
+            void refreshOpenRouter(force)
+          }
         }
       }
 
-      const chooseProvider = async () => {
-        const picked = await ctx.dialogs.select({
-          title: ctx.t("usage.chooseProvider"),
-          options: [
-            { title: "OpenRouter", value: "openrouter" },
-            { title: ctx.t("usage.pOpenCode"), value: "opencode" },
-            { title: ctx.t("usage.pZen"), value: "opencode-zen" },
-          ],
-        })
-        if (!picked) return
-        ctx.stores.usagePrefs.set({ provider: picked })
+      const toggleProvider = (id: UsageProviderId) => {
+        const current = selectedProviders()
+        const next = current.includes(id)
+          ? current.filter((p) => p !== id)
+          : [...current, id]
+        if (next.length === 0) return
+        ctx.stores.usagePrefs.set({ provider: next.join(",") })
         refreshUsage(true)
       }
 
@@ -1406,18 +1414,26 @@ export default Plugin.define({
           </Show>
 
           <section>
-            <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
-              {heading(providerTitle(), "openRouter")}
-              <button
-                type="button"
-                onClick={() => void chooseProvider()}
-                style={{ ...orButtonStyle, "margin-bottom": "6px" }}
-              >
-                {ctx.t("usage.chooseProvider")}
-              </button>
-            </div>
+            {heading(ctx.t("usage.title"), "openRouter")}
             <Show when={!collapsed("openRouter")}>
-            <Show when={selectedProvider() === "openrouter"}>
+            <div style={{ display: "flex", gap: "6px", "flex-wrap": "wrap", "margin-bottom": "8px" }}>
+              <For each={KNOWN_USAGE_PROVIDERS}>
+                {(id) => (
+                  <button
+                    type="button"
+                    onClick={() => toggleProvider(id)}
+                    style={{
+                      ...orButtonStyle,
+                      background: providerSelected(id) ? hoverBg() : "transparent",
+                      color: providerSelected(id) ? ink() : muted(),
+                    }}
+                  >
+                    {providerLabel(id)}
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show when={providerSelected("openrouter")}>
             <Show
               when={orKey() || orInfo() || orAutoUsed()}
               fallback={
@@ -1511,7 +1527,7 @@ export default Plugin.define({
               </Show>
             </Show>
             </Show>
-            <Show when={selectedProvider() === "opencode"}>
+            <Show when={providerSelected("opencode")}>
               <div>
                 <Show
                   when={localToday() !== undefined}
@@ -1628,7 +1644,7 @@ export default Plugin.define({
                 </Show>
               </div>
             </Show>
-            <Show when={selectedProvider() === "opencode-zen"}>
+            <Show when={providerSelected("opencode-zen")}>
               <Show
                 when={zenKey() || zenInfo() || zenAutoUsed()}
                 fallback={
