@@ -1520,6 +1520,47 @@ export default Plugin.define({
         </div>
       )
 
+      // Compact row for the two-column System metrics, with an optional
+      // load bar coloured like the context bar (green <70%, amber <90%, red above).
+      const loadColor = (pct: number) => (pct >= 90 ? "#e5534b" : pct >= 70 ? "#d29922" : "#3fb68b")
+      const sysRow = (label: string, value: () => string, pct?: () => number) => (
+        <div style={{ padding: "3px 0" }}>
+          <div style={{ display: "flex", "align-items": "center", gap: "6px" }}>
+            <span style={{ color: muted(), "min-width": "62px", "flex-shrink": "0" }}>{label}</span>
+            <span
+              style={{
+                overflow: "hidden",
+                "text-overflow": "ellipsis",
+                "white-space": "nowrap",
+                color: pct ? loadColor(pct()) : undefined,
+              }}
+            >
+              {value()}
+            </span>
+          </div>
+          <Show when={pct}>
+            <div
+              style={{
+                height: "3px",
+                "border-radius": "2px",
+                background: hoverBg(),
+                "margin-top": "2px",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  height: "100%",
+                  width: `${Math.min(100, Math.max(0, pct!()))}%`,
+                  background: loadColor(pct!()),
+                  "border-radius": "2px",
+                }}
+              />
+            </div>
+          </Show>
+        </div>
+      )
+
       const orButtonStyle = {
         background: "transparent",
         border: `1px solid ${line()}`,
@@ -1808,39 +1849,47 @@ export default Plugin.define({
 
           <Show when={basaltSystem()}>
             {(sys) => {
-              const gb = (n: number) => `${(n / 1073741824).toFixed(1)} GB`
               const pct = (used: number, total: number) =>
                 total > 0 ? Math.round((used / total) * 100) : 0
               return (
                 <section>
                   {heading(ctx.t("sys.title"), "system")}
                   <Show when={!collapsed("system")}>
-                    {envRow(ctx.t("sys.cpu"), () => `${Math.round(sys().cpu)}%`)}
-                    {envRow(
-                      ctx.t("sys.ram"),
-                      () =>
-                        `${gb(sys().ramUsed)} / ${gb(sys().ramTotal)} · ${pct(sys().ramUsed, sys().ramTotal)}%`,
-                    )}
-                    {envRow(
-                      ctx.t("sys.vram"),
-                      () =>
-                        `${gb(sys().vramUsed)} / ${gb(sys().vramTotal)} · ${pct(sys().vramUsed, sys().vramTotal)}%`,
-                    )}
-                    {envRow(
-                      ctx.t("sys.gpu"),
-                      () =>
-                        `${Math.round(sys().gpuUtil)}% · ${Math.round(sys().temp)}°C · ${Math.round(sys().power)} W`,
-                    )}
-                    {envRow(
-                      ctx.t("speed.diskRead"),
-                      () =>
-                        `${Math.round(sys().readMb).toLocaleString(ctx.locale.locale())} MB/s`,
-                    )}
-                    {envRow(
-                      ctx.t("speed.diskWrite"),
-                      () =>
-                        `${Math.round(sys().writeMb).toLocaleString(ctx.locale.locale())} MB/s`,
-                    )}
+                    <div style={{ display: "flex", gap: "18px" }}>
+                      <div style={{ flex: "1", "min-width": "0" }}>
+                        {sysRow(
+                          ctx.t("sys.cpu"),
+                          () => `${Math.round(sys().cpu)}%`,
+                          () => sys().cpu,
+                        )}
+                        {sysRow(
+                          ctx.t("sys.ram"),
+                          () => `${pct(sys().ramUsed, sys().ramTotal)}%`,
+                          () =>
+                            sys().ramTotal > 0 ? (sys().ramUsed / sys().ramTotal) * 100 : 0,
+                        )}
+                        {sysRow(ctx.t("speed.diskRead"), () =>
+                          `${Math.round(sys().readMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                        )}
+                      </div>
+                      <div style={{ flex: "1", "min-width": "0" }}>
+                        {sysRow(
+                          ctx.t("sys.vram"),
+                          () => `${pct(sys().vramUsed, sys().vramTotal)}%`,
+                          () =>
+                            sys().vramTotal > 0 ? (sys().vramUsed / sys().vramTotal) * 100 : 0,
+                        )}
+                        {sysRow(
+                          ctx.t("sys.gpu"),
+                          () =>
+                            `${Math.round(sys().gpuUtil)}% · ${Math.round(sys().temp)}°C`,
+                          () => sys().gpuUtil,
+                        )}
+                        {sysRow(ctx.t("speed.diskWrite"), () =>
+                          `${Math.round(sys().writeMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                        )}
+                      </div>
+                    </div>
                   </Show>
                 </section>
               )
