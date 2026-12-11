@@ -12,8 +12,14 @@ to hunt for into one pinned tab in the side strip:
   as readable text (headings, lists, inline code), fetched from the server so
   it survives restarts.
 - **Context** — model, a usage bar up to the auto-compaction trigger, how much
-  is left until compaction, the compaction count, and the top context buckets
-  (files, compaction summary, tool catalog, chat, …).
+  is left until compaction, the compaction count with a **Compact now**
+  button next to it, and the top context buckets (files, compaction summary,
+  tool catalog, chat, …). Below that, two compact columns computed from the
+  last five completed steps of the routed session: prefill tok/s, generation
+  tok/s and TTFT on the left; cache-hit %, reasoning-token share % and
+  average step time on the right. In Basalt sessions the prefill, generation,
+  TTFT and average-step cells switch to live engine values while a request
+  runs (see limitations).
 - **Limits** *(optional)* — toggle one or more providers to track at the top
   of the section (OpenRouter / OpenCode / Zen chips; selection persists, and
   every enabled provider is shown stacked in the same section):
@@ -34,7 +40,10 @@ to hunt for into one pinned tab in the side strip:
 - **Environment** — project, branch, location, change stats, plus quick
   actions: copy project path and open the project folder.
 - **Subagents** — descendant sessions with live status; a session waiting on a
-  permission request gets an amber "waiting for permission" badge.
+  permission request gets an amber "waiting for permission" badge. Active
+  subagents are always listed first; finished ones are capped to the latest
+  three (expandable) so the list stays short in long sessions, with a
+  **Clear finished** button in the section header.
 - **Skills & MCP** — loaded skills and MCP servers with connection statuses.
 - **Changed files** — uncommitted VCS changes with per-file `+`/`−` stats and
   a **Commit** button (asks for a message, confirms, then runs
@@ -58,6 +67,13 @@ Can:
   local store on your machine.
 - Show OpenCode Go/workspace meters and budgets whenever the server returns
   them, and Zen Console daily totals when a suitable `oc_sk_` key is present.
+- In Basalt sessions, show live prefill/decode speeds straight from the local
+  engine's `/metrics` endpoint (polled in the plugin's main process, since the
+  server sends no CORS headers for a direct window fetch) — only while the
+  routed session actually runs on the `basalt` provider; cloud sessions are
+  untouched.
+- Keep the Subagents list bounded in long sessions (latest three finished,
+  expandable, clearable).
 
 Cannot (upstream limits, not panel bugs):
 
@@ -73,6 +89,10 @@ Cannot (upstream limits, not panel bugs):
   session — panels only exist on mounted session screens.
 - Track server-side usage for arbitrary other providers — only the three
   sources above are implemented.
+- Show instantaneous speeds for non-Basalt providers — step tokens are only
+  final at completion, so those numbers are averages over completed steps.
+  Even for Basalt, cache-hit and reasoning share stay completed-step
+  averages (the live `/metrics` object has no live split for them).
 
 The tab is `pinned`, so it stays in the side strip across sessions and
 restarts. UI strings follow the app locale (English and Russian included).
