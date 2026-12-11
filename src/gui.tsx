@@ -82,6 +82,9 @@ const messages = {
     "context.compactNow": "Compact now",
     "context.compacting": "Compacting…",
     "context.compactFailed": "Compaction could not be started",
+    "speed.prefill": "Prefill",
+    "speed.generation": "Generation",
+    "speed.ttft": "TTFT",
     "context.left": "{{used}} / {{limit}} · {{percent}}% left until compaction",
     "context.noTrigger": "{{used}} / {{limit}} tokens",
     "sub.waiting": "waiting for permission",
@@ -182,6 +185,9 @@ const messages = {
     "context.compactNow": "Компактизировать",
     "context.compacting": "Компакция…",
     "context.compactFailed": "Не удалось запустить компакцию",
+    "speed.prefill": "Префилл",
+    "speed.generation": "Генерация",
+    "speed.ttft": "TTFT",
     "context.left": "{{used}} / {{limit}} · до компактизации осталось {{percent}}%",
     "context.noTrigger": "{{used}} / {{limit}} токенов",
     "sub.waiting": "ждёт разрешения",
@@ -304,6 +310,9 @@ export default Plugin.define({
       const [contextInfo, setContextInfo] = createSignal<SessionContextUsageInfo | undefined>(
         undefined,
       )
+      const [speedInfo, setSpeedInfo] = createSignal<
+        { prefill: number; gen: number; ttft: number } | undefined
+      >(undefined)
       const [orInfo, setOrInfo] = createSignal<OpenRouterKeyData | undefined>(undefined)
       const [orError, setOrError] = createSignal<"invalid" | "network" | undefined>(undefined)
       const [orAutoUsed, setOrAutoUsed] = createSignal(false)
@@ -425,6 +434,54 @@ export default Plugin.define({
           if (!prev || sig(prev) !== sig(next)) setContextInfo(next)
         } catch {
           // keep the last known usage; the periodic refresh retries
+        }
+      }
+
+      // Speeds from the last completed assistant steps of this session:
+      // prefill = input tokens / time to first token, generation =
+      // (output + reasoning tokens) / generation duration, TTFT = mean time
+      // to first token. Weighted over up to 5 completed steps.
+      const refreshSpeed = async () => {
+        const session = props.session()
+        try {
+          const out = await session.server.client.message.list({
+            sessionID: session.id,
+            type: "assistant",
+            order: "desc",
+            limit: 20,
+          })
+          let prefillTokens = 0
+          let prefillTime = 0
+          let genTokens = 0
+          let genTime = 0
+          let ttftSum = 0
+          let steps = 0
+          for (const m of out.data ?? []) {
+            if (m.type !== "assistant" || !m.time.completed || !m.time.firstToken || !m.tokens)
+              continue
+            const ttft = (m.time.firstToken - m.time.created) / 1000
+            const genDur = (m.time.completed - m.time.firstToken) / 1000
+            if (ttft <= 0 || genDur <= 0) continue
+            prefillTokens += m.tokens.input
+            prefillTime += ttft
+            ttftSum += ttft
+            genTokens += m.tokens.output + m.tokens.reasoning
+            genTime += genDur
+            steps++
+            if (steps >= 5) break
+          }
+          if (steps === 0 || prefillTime <= 0 || genTime <= 0) return
+          const next = {
+            prefill: prefillTokens / prefillTime,
+            gen: genTokens / genTime,
+            ttft: ttftSum / steps,
+          }
+          const sig = (s: { prefill: number; gen: number; ttft: number }) =>
+            `${s.prefill.toFixed(1)}|${s.gen.toFixed(1)}|${s.ttft.toFixed(3)}`
+          const prev = speedInfo()
+          if (!prev || sig(prev) !== sig(next)) setSpeedInfo(next)
+        } catch {
+          // keep the last known speeds; the periodic refresh retries
         }
       }
 
@@ -803,10 +860,12 @@ export default Plugin.define({
             setMemoryCompleted(undefined)
             setMemoryRunning(false)
             setContextInfo(undefined)
+            setSpeedInfo(undefined)
             void refreshStatus(true)
             void refreshArtifacts()
             void refreshMemory()
             void refreshContext()
+            void refreshSpeed()
             void refreshUsage()
             syncPermissions(session.id)
             void session.server.data.session.sync(session.id, { children: true }).catch(() => {})
@@ -818,6 +877,7 @@ export default Plugin.define({
               void refreshArtifacts()
               void refreshMemory()
               void refreshContext()
+              void refreshSpeed()
               void refreshUsage()
               syncPermissions(session.id)
             }, 10000)
@@ -1289,6 +1349,7 @@ export default Plugin.define({
         void refreshStatus()
         void refreshArtifacts()
         void refreshContext()
+        void refreshSpeed()
         void refreshUsage(true)
         syncPermissions(props.session().id)
       }
@@ -1456,6 +1517,21 @@ export default Plugin.define({
                         )}
                       </For>
                     </div>
+                  </Show>
+                  <Show when={speedInfo()}>
+                    {(s) => (
+                      <div style={{ "margin-top": "4px" }}>
+                        {envRow(
+                          ctx.t("speed.prefill"),
+                          () => `${Math.round(s().prefill).toLocaleString(ctx.locale.locale())} tok/s`,
+                        )}
+                        {envRow(
+                          ctx.t("speed.generation"),
+                          () => `${Math.round(s().gen).toLocaleString(ctx.locale.locale())} tok/s`,
+                        )}
+                        {envRow(ctx.t("speed.ttft"), () => `${s().ttft.toFixed(2)} s`)}
+                      </div>
+                    )}
                   </Show>
                   </Show>
                 </section>
