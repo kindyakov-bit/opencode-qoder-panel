@@ -2102,15 +2102,15 @@ export default Plugin.define({
                       </div>
                       <div style={{ flex: "1", "min-width": "0" }}>
                         {sysRow(
+                          ctx.t("sys.gpu"),
+                          () => `${Math.round(sys().gpuUtil)}%`,
+                          () => sys().gpuUtil,
+                        )}
+                        {sysRow(
                           ctx.t("sys.vram"),
                           () => `${pct(sys().vramUsed, sys().vramTotal)}%`,
                           () =>
                             sys().vramTotal > 0 ? (sys().vramUsed / sys().vramTotal) * 100 : 0,
-                        )}
-                        {sysRow(
-                          ctx.t("sys.gpu"),
-                          () => `${Math.round(sys().gpuUtil)}%`,
-                          () => sys().gpuUtil,
                         )}
                         {sysRow(
                           ctx.t("speed.diskWrite"),
