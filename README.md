@@ -101,7 +101,9 @@ Cannot (upstream limits, not panel bugs):
   (the live metrics objects have no live split for them).
 
 The tab is `pinned`, so it stays in the side strip across sessions and
-restarts. UI strings follow the app locale (English and Russian included).
+restarts. UI strings follow the app locale — English (fallback), Russian and
+Simplified Chinese dictionaries are included; any other system language
+falls back to English.
 
 > The OpenCode GUI plugin API (`@opencode/plugin/gui`) is experimental, so
 > this panel may need small adjustments when OpenCode updates.
