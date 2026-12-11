@@ -91,6 +91,8 @@ const messages = {
     "speed.cache": "Cache",
     "speed.reasoning": "Reasoning",
     "speed.avgStep": "Avg step",
+    "speed.diskRead": "Disk read",
+    "speed.diskWrite": "Disk write",
     "context.left": "{{used}} / {{limit}} · {{percent}}% left until compaction",
     "context.noTrigger": "{{used}} / {{limit}} tokens",
     "sub.waiting": "waiting for permission",
@@ -200,6 +202,8 @@ const messages = {
     "speed.cache": "Кэш",
     "speed.reasoning": "Reasoning",
     "speed.avgStep": "Ср. шаг",
+    "speed.diskRead": "Чтение диска",
+    "speed.diskWrite": "Запись диска",
     "context.left": "{{used}} / {{limit}} · до компактизации осталось {{percent}}%",
     "context.noTrigger": "{{used}} / {{limit}} токенов",
     "sub.waiting": "ждёт разрешения",
@@ -361,6 +365,11 @@ export default Plugin.define({
       >(undefined)
       let basaltUrl: string | undefined
       let basaltPolling = false
+      const [basaltDisk, setBasaltDisk] = createSignal<
+        { readMb: number; writeMb: number } | undefined
+      >(undefined)
+      let prevWriteBytes: number | undefined
+      let prevWriteTime = 0
       const [orInfo, setOrInfo] = createSignal<OpenRouterKeyData | undefined>(undefined)
       const [orError, setOrError] = createSignal<"invalid" | "network" | undefined>(undefined)
       const [orAutoUsed, setOrAutoUsed] = createSignal(false)
@@ -579,13 +588,44 @@ export default Plugin.define({
         try {
           const url = await resolveBasaltUrl()
           const data = (await ctx.main(BasaltMetrics).get({ url })) as Record<string, unknown>
+          const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+          // Disk: system-wide read rate comes straight from the engine;
+          // write rate is derived from Basalt's cumulative KV disk-write
+          // counter (streamed bytes are a subset, not added separately),
+          // EMA-smoothed because KV spills land in bursts.
+          const hw = data?.hardware as Record<string, unknown> | undefined
+          const conv = data?.conversation as Record<string, unknown> | undefined
+          const readMb = num(hw?.disk_read_mb)
+          let writeMb = basaltDisk()?.writeMb ?? 0
+          const written = conv?.disk_written_bytes
+          if (typeof written === "number") {
+            const nowMs = Date.now()
+            if (prevWriteBytes !== undefined) {
+              const dt = (nowMs - prevWriteTime) / 1000
+              if (dt > 0 && written >= prevWriteBytes) {
+                const inst = (written - prevWriteBytes) / dt / 1048576
+                writeMb = writeMb * 0.7 + inst * 0.3
+              } else {
+                writeMb = 0
+              }
+            }
+            prevWriteBytes = written
+            prevWriteTime = nowMs
+          }
+          const prevDisk = basaltDisk()
+          if (
+            !prevDisk ||
+            Math.round(prevDisk.readMb) !== Math.round(readMb) ||
+            Math.round(prevDisk.writeMb) !== Math.round(writeMb)
+          ) {
+            setBasaltDisk({ readMb, writeMb })
+          }
           const live = data?.live as Record<string, unknown> | undefined
           const state = typeof live?.state === "string" ? live.state : ""
           if (!live || (state !== "generating" && state !== "reading")) {
             if (basaltLive()) setBasaltLive(undefined)
             return
           }
-          const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
           const next = {
             state,
             phase: typeof live.phase === "string" ? live.phase : undefined,
@@ -600,6 +640,7 @@ export default Plugin.define({
           if (!prev || sig(prev) !== sig(next)) setBasaltLive(next)
         } catch {
           if (basaltLive()) setBasaltLive(undefined)
+          if (basaltDisk()) setBasaltDisk(undefined)
         } finally {
           basaltPolling = false
         }
@@ -984,6 +1025,8 @@ export default Plugin.define({
             setContextInfo(undefined)
             setSpeedInfo(undefined)
             setBasaltLive(undefined)
+            setBasaltDisk(undefined)
+            prevWriteBytes = undefined
             void refreshStatus(true)
             void refreshArtifacts()
             void refreshMemory()
@@ -1715,6 +1758,16 @@ export default Plugin.define({
                             return v >= 10 ? `${Math.round(v)} s` : `${v.toFixed(1)} s`
                           })}
                         </div>
+                      </div>
+                    )}
+                  </Show>
+                  <Show when={basaltDisk()}>
+                    {(d) => (
+                      <div style={{ color: faint(), "font-size": "10px", "margin-top": "4px" }}>
+                        {ctx.t("speed.diskRead")}{" "}
+                        {Math.round(d().readMb).toLocaleString(ctx.locale.locale())} MB/s ·{" "}
+                        {ctx.t("speed.diskWrite")}{" "}
+                        {Math.round(d().writeMb).toLocaleString(ctx.locale.locale())} MB/s
                       </div>
                     )}
                   </Show>
