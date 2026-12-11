@@ -2069,7 +2069,7 @@ export default Plugin.define({
             }}
           </Show>
 
-          <Show when={basaltSystem()}>
+          <Show when={basaltSystem() || contextInfo()?.window.model?.providerID === "basalt"}>
             {(sys) => {
               const pct = (used: number, total: number) =>
                 total > 0 ? Math.round((used / total) * 100) : 0
@@ -2081,42 +2081,69 @@ export default Plugin.define({
                       <div style={{ flex: "1", "min-width": "0" }}>
                         {sysRow(
                           ctx.t("sys.cpu"),
-                          () => `${Math.round(sys().cpu)}%`,
-                          () => sys().cpu,
+                          () => {
+                            const s = basaltSystem()
+                            return s ? `${Math.round(s.cpu)}%` : "—"
+                          },
+                          () => basaltSystem()?.cpu ?? 0,
                         )}
                         {sysRow(
                           ctx.t("sys.ram"),
-                          () => `${pct(sys().ramUsed, sys().ramTotal)}%`,
-                          () =>
-                            sys().ramTotal > 0 ? (sys().ramUsed / sys().ramTotal) * 100 : 0,
+                          () => {
+                            const s = basaltSystem()
+                            return s ? `${pct(s.ramUsed, s.ramTotal)}%` : "—"
+                          },
+                          () => {
+                            const s = basaltSystem()
+                            return s && s.ramTotal > 0 ? (s.ramUsed / s.ramTotal) * 100 : 0
+                          },
                         )}
                         {sysRow(
                           ctx.t("speed.diskRead"),
-                          () =>
-                            `${Math.round(sys().readMb).toLocaleString(ctx.locale.locale())} MB/s`,
-                          () =>
-                            sys().diskPct >= 0
-                              ? Math.min(100, sys().diskPct)
-                              : Math.min(100, sys().readMb / 10),
+                          () => {
+                            const s = basaltSystem()
+                            return s
+                              ? `${Math.round(s.readMb).toLocaleString(ctx.locale.locale())} MB/s`
+                              : "—"
+                          },
+                          () => {
+                            const s = basaltSystem()
+                            if (!s) return 0
+                            return s.diskPct >= 0
+                              ? Math.min(100, s.diskPct)
+                              : Math.min(100, s.readMb / 10)
+                          },
                         )}
                       </div>
                       <div style={{ flex: "1", "min-width": "0" }}>
                         {sysRow(
                           ctx.t("sys.gpu"),
-                          () => `${Math.round(sys().gpuUtil)}%`,
-                          () => sys().gpuUtil,
+                          () => {
+                            const s = basaltSystem()
+                            return s ? `${Math.round(s.gpuUtil)}%` : "—"
+                          },
+                          () => basaltSystem()?.gpuUtil ?? 0,
                         )}
                         {sysRow(
                           ctx.t("sys.vram"),
-                          () => `${pct(sys().vramUsed, sys().vramTotal)}%`,
-                          () =>
-                            sys().vramTotal > 0 ? (sys().vramUsed / sys().vramTotal) * 100 : 0,
+                          () => {
+                            const s = basaltSystem()
+                            return s ? `${pct(s.vramUsed, s.vramTotal)}%` : "—"
+                          },
+                          () => {
+                            const s = basaltSystem()
+                            return s && s.vramTotal > 0 ? (s.vramUsed / s.vramTotal) * 100 : 0
+                          },
                         )}
                         {sysRow(
                           ctx.t("speed.diskWrite"),
-                          () =>
-                            `${Math.round(sys().writeMb).toLocaleString(ctx.locale.locale())} MB/s`,
-                          () => Math.min(100, sys().writeMb / 10),
+                          () => {
+                            const s = basaltSystem()
+                            return s
+                              ? `${Math.round(s.writeMb).toLocaleString(ctx.locale.locale())} MB/s`
+                              : "—"
+                          },
+                          () => Math.min(100, (basaltSystem()?.writeMb ?? 0) / 10),
                         )}
                       </div>
                     </div>
