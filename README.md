@@ -29,7 +29,9 @@ to hunt for into one pinned tab in the side strip:
   two-column block under Context: CPU %, RAM % and disk read MB/s on the
   left; VRAM %, GPU % and disk write MB/s on the right. Memory is shown as
   percent only; loads carry mini-bars coloured green/yellow/red at the
-  70%/90% thresholds (disk bars scaled to 1000 MB/s).
+  70%/90% thresholds. The disk-read bar follows Windows disk active-time %
+  when available (so a saturated disk shows red even at low MB/s from many
+  small reads), falling back to the rate scaled to 1000 MB/s.
 - **Limits** *(optional)* — toggle one or more providers to track at the top
   of the section (OpenRouter / OpenCode / Zen chips; selection persists, and
   every enabled provider is shown stacked in the same section):
@@ -53,7 +55,8 @@ to hunt for into one pinned tab in the side strip:
   permission request gets an amber "waiting for permission" badge. Active
   subagents are always listed first; finished ones are capped to the latest
   three (expandable) so the list stays short in long sessions, with a
-  **Clear finished** button in the section header.
+  **Clear finished** button in the section header; cleared subagents stay
+  cleared across tab switches and restarts.
 - **Skills & MCP** — loaded skills and MCP servers with connection statuses.
 - **Changed files** — uncommitted VCS changes with per-file `+`/`−` stats and
   a **Commit** button (asks for a message, confirms, then runs
