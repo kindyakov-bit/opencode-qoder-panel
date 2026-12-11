@@ -17,9 +17,14 @@ to hunt for into one pinned tab in the side strip:
   tool catalog, chat, …). Below that, two compact columns computed from the
   last five completed steps of the routed session: prefill tok/s, generation
   tok/s and TTFT on the left; cache-hit %, reasoning-token share % and
-  average step time on the right. In Basalt sessions the prefill, generation,
-  TTFT and average-step cells switch to live engine values while a request
-  runs (see limitations).
+  average step time on the right. In local-engine sessions the prefill,
+  generation, TTFT and average-step cells switch to live engine values while
+  a request runs (see limitations).
+- **System** *(local-engine sessions with Basalt-shaped hardware)* — a second
+  two-column block under Context: CPU %, RAM % and disk read MB/s on the
+  left; VRAM %, GPU % and disk write MB/s on the right. Memory is shown as
+  percent only; loads carry mini-bars coloured green/yellow/red at the
+  70%/90% thresholds (disk bars scaled to 1000 MB/s).
 - **Limits** *(optional)* — toggle one or more providers to track at the top
   of the section (OpenRouter / OpenCode / Zen chips; selection persists, and
   every enabled provider is shown stacked in the same section):
@@ -67,11 +72,11 @@ Can:
   local store on your machine.
 - Show OpenCode Go/workspace meters and budgets whenever the server returns
   them, and Zen Console daily totals when a suitable `oc_sk_` key is present.
-- In Basalt sessions, show live prefill/decode speeds straight from the local
-  engine's `/metrics` endpoint (polled in the plugin's main process, since the
-  server sends no CORS headers for a direct window fetch) — only while the
-  routed session actually runs on the `basalt` provider; cloud sessions are
-  untouched.
+- Show live prefill/decode speeds for local engines: the plugin's main
+  process probes the routed provider's loopback baseURL (Basalt/Strata-style
+  `/metrics` JSON, llama.cpp-family `/slots`, or Prometheus text) and
+  normalises whatever answers — only while the routed session runs on that
+  local provider; cloud sessions are untouched.
 - Keep the Subagents list bounded in long sessions (latest three finished,
   expandable, clearable).
 
@@ -89,10 +94,11 @@ Cannot (upstream limits, not panel bugs):
   session — panels only exist on mounted session screens.
 - Track server-side usage for arbitrary other providers — only the three
   sources above are implemented.
-- Show instantaneous speeds for non-Basalt providers — step tokens are only
-  final at completion, so those numbers are averages over completed steps.
-  Even for Basalt, cache-hit and reasoning share stay completed-step
-  averages (the live `/metrics` object has no live split for them).
+- Show instantaneous speeds for providers whose server exposes no live
+  metrics (e.g. LM Studio, Ollama) — step tokens are only final at
+  completion, so those numbers are averages over completed steps. Even with
+  a live source, cache-hit and reasoning share stay completed-step averages
+  (the live metrics objects have no live split for them).
 
 The tab is `pinned`, so it stays in the side strip across sessions and
 restarts. UI strings follow the app locale (English and Russian included).
