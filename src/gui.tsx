@@ -376,8 +376,9 @@ export default Plugin.define({
           }
         | undefined
       >(undefined)
-      let basaltUrl: string | undefined
+      let localBaseCache: { provider: string; url: string } | undefined
       let basaltPolling = false
+      let prevProm: { prompt: number; predicted: number; t: number } | undefined
       const [basaltSystem, setBasaltSystem] = createSignal<
         | {
             cpu: number
@@ -578,43 +579,55 @@ export default Plugin.define({
         }
       }
 
-      // Live Basalt engine speeds via the main-process bridge (the window
-      // cannot fetch the local server due to missing CORS headers). Polled
-      // only while the routed session runs on the basalt provider, so cloud
-      // sessions neither show nor poll it.
-      const resolveBasaltUrl = async () => {
-        if (basaltUrl) return basaltUrl
-        let url = "http://127.0.0.1:8080/metrics"
+      // Live local-engine speeds via the main-process bridge (the window
+      // cannot fetch local servers due to missing CORS headers). Polled only
+      // while the routed session's provider has a loopback baseURL, so cloud
+      // sessions neither show nor poll it. The bridge probes /metrics (JSON
+      // or Prometheus) and /slots; whatever answers is normalised below.
+      const resolveLocalBase = async () => {
+        const pid = contextInfo()?.window.model?.providerID
+        if (!pid) return undefined
+        if (localBaseCache?.provider === pid) return localBaseCache.url
         try {
           const out = await props.session().server.client.provider.list()
-          const p = (out.data ?? []).find((x) => x.id === "basalt")
+          const p = (out.data ?? []).find((x) => x.id === pid)
           const base = (p?.settings as Record<string, unknown> | undefined)?.baseURL
           if (typeof base === "string" && base.length > 0) {
             try {
-              url = `${new URL(base).origin}/metrics`
+              const u = new URL(base)
+              if (["127.0.0.1", "localhost", "::1"].includes(u.hostname)) {
+                localBaseCache = { provider: pid, url: base }
+                return base
+              }
             } catch {
-              // keep the default
+              // not a usable local baseURL
             }
           }
         } catch {
-          // keep the default
+          // provider list unavailable; treat as non-local
         }
-        basaltUrl = url
-        return url
+        return undefined
       }
 
       const pollBasaltLive = async () => {
         if (basaltPolling) return
-        if (contextInfo()?.window.model?.providerID !== "basalt") {
+        const base = await resolveLocalBase()
+        if (!base) {
           if (basaltLive()) setBasaltLive(undefined)
           if (basaltSystem()) setBasaltSystem(undefined)
           return
         }
         basaltPolling = true
         try {
-          const url = await resolveBasaltUrl()
-          const data = (await ctx.main(BasaltMetrics).get({ url })) as Record<string, unknown>
+          const payload = (await ctx.main(BasaltMetrics).get({ url: base })) as Record<
+            string,
+            any
+          >
           const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+          const data = (payload?.kind === "json" ? payload.data : undefined) as
+            | Record<string, unknown>
+            | undefined
+          if (payload?.kind !== "json" && basaltSystem()) setBasaltSystem(undefined)
           // Disk: system-wide read rate comes straight from the engine;
           // write rate is derived from Basalt's cumulative KV disk-write
           // counter (streamed bytes are a subset, not added separately),
@@ -659,24 +672,108 @@ export default Plugin.define({
             const prevSys = basaltSystem()
             if (!prevSys || sysSig(prevSys) !== sysSig(sysNext)) setBasaltSystem(sysNext)
           }
-          const live = data?.live as Record<string, unknown> | undefined
-          const state = typeof live?.state === "string" ? live.state : ""
-          if (!live || (state !== "generating" && state !== "reading")) {
-            if (basaltLive()) setBasaltLive(undefined)
-            return
+          let next:
+            | {
+                state: string
+                phase: string | undefined
+                tokS: number
+                prefill: number
+                generated: number
+                elapsed: number
+              }
+            | undefined
+          if (payload?.kind === "json") {
+            const live = data?.live as Record<string, unknown> | undefined
+            const state = typeof live?.state === "string" ? live.state : ""
+            if (live && (state === "generating" || state === "reading")) {
+              next = {
+                state,
+                phase: typeof live.phase === "string" ? live.phase : undefined,
+                tokS: num(live.tok_s),
+                prefill: num(live.prefill_tok_s_mean),
+                generated: num(live.generated),
+                elapsed: num(live.elapsed_s),
+              }
+            }
+          } else if (payload?.kind === "slots") {
+            const arr = (
+              Array.isArray(payload.data) ? payload.data : (payload.data?.slots ?? [])
+            ) as Record<string, any>[]
+            const slot = arr.find((s) => s?.state === "processing" || s?.is_processing === true)
+            if (slot) {
+              const nt = slot.next_token as Record<string, any> | undefined
+              const timings = slot.timings as Record<string, any> | undefined
+              const tokS = num(
+                nt?.tps ??
+                  nt?.predicted_per_second ??
+                  timings?.predicted_per_second ??
+                  slot.predicted_per_second ??
+                  slot.tps,
+              )
+              const genRaw = num(
+                slot.n_predicted ??
+                  slot.generated_tokens ??
+                  Math.max(0, num(slot.n_past) - num(slot.n_prompt_tokens)),
+              )
+              if (tokS > 0 || genRaw > 0) {
+                next = {
+                  state: tokS > 0 ? "generating" : "reading",
+                  phase: undefined,
+                  tokS,
+                  prefill: 0,
+                  generated: genRaw,
+                  elapsed: num(slot.elapsed_s ?? slot.processing_elapsed_s ?? slot.elapsed),
+                }
+              }
+            }
+          } else if (payload?.kind === "prometheus" && typeof payload.text === "string") {
+            const vals = new Map<string, number>()
+            for (const line of payload.text.split("\n")) {
+              const mm = line.match(/^([a-zA-Z0-9_:]+)\s+(-?[\d.eE+-]+)\s*$/)
+              if (mm?.[1]) vals.set(mm[1], Number(mm[2]))
+            }
+            const nowMs = Date.now()
+            const promptC = vals.get("llamacpp:prompt_tokens_total")
+            const predC =
+              vals.get("llamacpp:tokens_predicted_total") ??
+              vals.get("vllm:generation_tokens_total")
+            let tokS = num(vals.get("strata:live_tok_s"))
+            let prefill = num(vals.get("strata:live_prefill_tok_s_mean"))
+            const generated = num(vals.get("strata:live_generated"))
+            let state = ""
+            if (promptC !== undefined || predC !== undefined) {
+              if (prevProm) {
+                const dt = (nowMs - prevProm.t) / 1000
+                if (dt > 0) {
+                  const dPrompt = promptC !== undefined ? promptC - prevProm.prompt : 0
+                  const dPred = predC !== undefined ? predC - prevProm.predicted : 0
+                  if (dPrompt > 0 && dPred <= 0) {
+                    state = "reading"
+                    if (!prefill) prefill = dPrompt / dt
+                  } else if (dPred > 0) {
+                    state = "generating"
+                    if (!tokS) tokS = dPred / dt
+                  }
+                }
+              }
+              prevProm = {
+                prompt: promptC ?? prevProm?.prompt ?? 0,
+                predicted: predC ?? prevProm?.predicted ?? 0,
+                t: nowMs,
+              }
+            }
+            if (!state && tokS > 0) state = "generating"
+            if (!state && prefill > 0) state = "reading"
+            if (state) next = { state, phase: undefined, tokS, prefill, generated, elapsed: 0 }
           }
-          const next = {
-            state,
-            phase: typeof live.phase === "string" ? live.phase : undefined,
-            tokS: num(live.tok_s),
-            prefill: num(live.prefill_tok_s_mean),
-            generated: num(live.generated),
-            elapsed: num(live.elapsed_s),
+          if (next) {
+            const sig = (s: typeof next) =>
+              `${s.state}|${s.phase ?? ""}|${s.tokS.toFixed(1)}|${s.prefill.toFixed(1)}|${s.generated}|${s.elapsed.toFixed(1)}`
+            const prev = basaltLive()
+            if (!prev || sig(prev) !== sig(next)) setBasaltLive(next)
+          } else if (basaltLive()) {
+            setBasaltLive(undefined)
           }
-          const sig = (s: typeof next) =>
-            `${s.state}|${s.phase ?? ""}|${s.tokS.toFixed(1)}|${s.prefill.toFixed(1)}|${s.generated}|${s.elapsed.toFixed(1)}`
-          const prev = basaltLive()
-          if (!prev || sig(prev) !== sig(next)) setBasaltLive(next)
         } catch {
           if (basaltLive()) setBasaltLive(undefined)
           if (basaltSystem()) setBasaltSystem(undefined)
@@ -1820,7 +1917,7 @@ export default Plugin.define({
                           })}
                           {speedRow(ctx.t("speed.ttft"), () => {
                             const l = basaltLive()
-                            return l?.state === "reading"
+                            return l?.state === "reading" && l.elapsed > 0
                               ? `${l.elapsed.toFixed(2)} s`
                               : `${s().ttft.toFixed(2)} s`
                           })}
@@ -2741,19 +2838,53 @@ export default Plugin.define({
   main(ctx) {
     ctx.provide(BasaltMetrics, {
       get: async (input) => {
-        const url = input.url
-        if (!/^http:\/\/127\.0\.0\.1:\d+\/metrics$/.test(url)) return {}
-        const ctl = new AbortController()
-        const timer = setTimeout(() => ctl.abort(), 2000)
+        // input.url is the routed provider's baseURL; only loopback origins
+        // are probed. Returns the first source that answers, normalised by
+        // the caller: Basalt/Strata-style /metrics JSON, llama.cpp /slots,
+        // or Prometheus text from /metrics.
+        let origin: string
         try {
-          const res = await fetch(url, { signal: ctl.signal })
-          if (!res.ok) return {}
-          return (await res.json()) as Record<string, unknown>
+          const u = new URL(input.url)
+          if (!["127.0.0.1", "localhost", "::1"].includes(u.hostname)) return {}
+          origin = u.origin
         } catch {
           return {}
-        } finally {
-          clearTimeout(timer)
         }
+        const attempt = async (path: string, accept?: string) => {
+          const ctl = new AbortController()
+          const timer = setTimeout(() => ctl.abort(), 1500)
+          try {
+            const res = await fetch(`${origin}${path}`, {
+              signal: ctl.signal,
+              ...(accept ? { headers: { Accept: accept } } : {}),
+            })
+            return res.ok ? res : undefined
+          } catch {
+            return undefined
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        try {
+          const r = await attempt("/metrics", "application/json")
+          if (r && (r.headers.get("content-type") ?? "").includes("json")) {
+            const data = await r.json()
+            if (data && typeof data === "object") return { kind: "json", data }
+          }
+        } catch {}
+        try {
+          const r = await attempt("/slots")
+          if (r) return { kind: "slots", data: await r.json() }
+        } catch {}
+        try {
+          const r = await attempt("/metrics", "text/plain")
+          if (r) {
+            const text = await r.text()
+            if (text.includes("tok_s") || text.includes("tokens"))
+              return { kind: "prometheus", text }
+          }
+        } catch {}
+        return {}
       },
     })
   },
