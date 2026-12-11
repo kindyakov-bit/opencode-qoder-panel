@@ -376,6 +376,10 @@ const OpenRouterPrefs = Schema.Struct({ key: Schema.String })
 // Which providers' usage the panel shows, as a comma-separated list in
 // `provider` (a single id from older versions parses as a one-item list).
 const UsagePrefs = Schema.Struct({ provider: Schema.String })
+
+// Finished subagent session ids the user cleared; persisted so they do not
+// reappear when switching away from and back to a session.
+const DismissedSubsPrefs = Schema.Struct({ ids: Schema.Array(Schema.String) })
 const KNOWN_USAGE_PROVIDERS = ["openrouter", "opencode", "opencode-zen"] as const
 type UsageProviderId = (typeof KNOWN_USAGE_PROVIDERS)[number]
 
@@ -432,6 +436,7 @@ export default Plugin.define({
     openRouter: Store.global(OpenRouterPrefs, { key: "" }),
     zen: Store.global(OpenRouterPrefs, { key: "" }),
     usagePrefs: Store.global(UsagePrefs, { provider: "openrouter" }),
+    dismissedSubs: Store.global(DismissedSubsPrefs, { ids: [] }),
     panelSections: Store.global(SectionPrefs, {
       memory: false,
       context: false,
@@ -458,7 +463,6 @@ export default Plugin.define({
       const [files, setFiles] = createSignal<readonly VcsFileStatus[]>([])
       const [loading, setLoading] = createSignal(false)
       const [expanded, setExpanded] = createSignal(false)
-      const [dismissedSubs, setDismissedSubs] = createSignal<readonly string[]>([])
       const [showAllSubs, setShowAllSubs] = createSignal(false)
       const [artifacts, setArtifacts] = createSignal<readonly ArtifactInfo[]>([])
       const [artifactsDisabled, setArtifactsDisabled] = createSignal(false)
@@ -1273,7 +1277,6 @@ export default Plugin.define({
           () => {
             const session = props.session()
             setExpanded(false)
-            setDismissedSubs([])
             setShowAllSubs(false)
             setMemoryCompleted(undefined)
             setMemoryRunning(false)
@@ -1380,23 +1383,26 @@ export default Plugin.define({
       const shells = () => props.session().background.filter((t) => t.type === "shell")
 
       // Active subagents always show; finished ones are capped to the latest
-      // few (expandable) and can be cleared dismissed for this session view.
+      // few (expandable) and can be cleared dismissed (persisted in the
+      // plugin store, so they stay gone across tab switches and restarts).
+      const dismissedIds = () => ctx.stores.dismissedSubs.value.ids
       const subActive = (info: SessionInfo) =>
         pendingCount(info.id) > 0 ||
         props.session().server.data.session.status(info.id) === "running"
       const activeSubs = createMemo(() => subagents().filter(subActive))
       const finishedSubs = createMemo(() =>
-        subagents().filter((i) => !subActive(i) && !dismissedSubs().includes(i.id)),
+        subagents().filter((i) => !subActive(i) && !dismissedIds().includes(i.id)),
       )
       const shownFinished = createMemo(() =>
         showAllSubs() ? finishedSubs() : finishedSubs().slice(-3),
       )
       const visibleSubs = createMemo(() => [...activeSubs(), ...shownFinished()])
-      const clearFinishedSubs = () =>
-        setDismissedSubs([
-          ...dismissedSubs(),
-          ...subagents().filter((i) => !subActive(i)).map((i) => i.id),
-        ])
+      const clearFinishedSubs = () => {
+        const fresh = subagents()
+          .filter((i) => !subActive(i))
+          .map((i) => i.id)
+        ctx.stores.dismissedSubs.set({ ids: [...new Set([...dismissedIds(), ...fresh])] })
+      }
 
       // Memory (last compaction summary) comes from refreshMemory() above.
 
