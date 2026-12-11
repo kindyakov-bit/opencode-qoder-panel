@@ -1,4 +1,4 @@
-import { Plugin, Panel, Command, MenuItem, Store } from "@opencode/plugin/gui"
+import { Plugin, Panel, Command, MenuItem, Store, Ipc } from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import type {
   Command as CommandShape,
@@ -243,6 +243,19 @@ const UsagePrefs = Schema.Struct({ provider: Schema.String })
 const KNOWN_USAGE_PROVIDERS = ["openrouter", "opencode", "opencode-zen"] as const
 type UsageProviderId = (typeof KNOWN_USAGE_PROVIDERS)[number]
 
+// Window -> main bridge for Basalt's local /metrics endpoint: the window
+// cannot fetch it directly (the server sends no CORS headers), so main
+// fetches server-side and returns the parsed JSON.
+const BasaltMetrics = Ipc.define({
+  id: "opencode-qoder-panel.basalt",
+  methods: {
+    get: {
+      input: Schema.Struct({ url: Schema.String }),
+      output: Schema.Any,
+    },
+  },
+})
+
 // Which panel sections the user collapsed; persisted across restarts.
 const SectionPrefs = Schema.Struct({
   memory: Schema.Boolean,
@@ -327,6 +340,12 @@ export default Plugin.define({
           }
         | undefined
       >(undefined)
+      const [basaltLive, setBasaltLive] = createSignal<
+        | { state: string; phase: string | undefined; tokS: number; prefill: number; generated: number }
+        | undefined
+      >(undefined)
+      let basaltUrl: string | undefined
+      let basaltPolling = false
       const [orInfo, setOrInfo] = createSignal<OpenRouterKeyData | undefined>(undefined)
       const [orError, setOrError] = createSignal<"invalid" | "network" | undefined>(undefined)
       const [orAutoUsed, setOrAutoUsed] = createSignal(false)
@@ -508,6 +527,78 @@ export default Plugin.define({
         } catch {
           // keep the last known speeds; the periodic refresh retries
         }
+      }
+
+      // Live Basalt engine speeds via the main-process bridge (the window
+      // cannot fetch the local server due to missing CORS headers). Polled
+      // only while the routed session runs on the basalt provider, so cloud
+      // sessions neither show nor poll it.
+      const resolveBasaltUrl = async () => {
+        if (basaltUrl) return basaltUrl
+        let url = "http://127.0.0.1:8080/metrics"
+        try {
+          const out = await props.session().server.client.provider.list()
+          const p = (out.data ?? []).find((x) => x.id === "basalt")
+          const base = (p?.settings as Record<string, unknown> | undefined)?.baseURL
+          if (typeof base === "string" && base.length > 0) {
+            try {
+              url = `${new URL(base).origin}/metrics`
+            } catch {
+              // keep the default
+            }
+          }
+        } catch {
+          // keep the default
+        }
+        basaltUrl = url
+        return url
+      }
+
+      const pollBasaltLive = async () => {
+        if (basaltPolling) return
+        if (contextInfo()?.window.model?.providerID !== "basalt") {
+          if (basaltLive()) setBasaltLive(undefined)
+          return
+        }
+        basaltPolling = true
+        try {
+          const url = await resolveBasaltUrl()
+          const data = (await ctx.main(BasaltMetrics).get({ url })) as Record<string, unknown>
+          const live = data?.live as Record<string, unknown> | undefined
+          const state = typeof live?.state === "string" ? live.state : ""
+          if (!live || (state !== "generating" && state !== "reading")) {
+            if (basaltLive()) setBasaltLive(undefined)
+            return
+          }
+          const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+          const next = {
+            state,
+            phase: typeof live.phase === "string" ? live.phase : undefined,
+            tokS: num(live.tok_s),
+            prefill: num(live.prefill_tok_s_mean),
+            generated: num(live.generated),
+          }
+          const sig = (s: typeof next) =>
+            `${s.state}|${s.phase ?? ""}|${s.tokS.toFixed(1)}|${s.prefill.toFixed(1)}|${s.generated}`
+          const prev = basaltLive()
+          if (!prev || sig(prev) !== sig(next)) setBasaltLive(next)
+        } catch {
+          if (basaltLive()) setBasaltLive(undefined)
+        } finally {
+          basaltPolling = false
+        }
+      }
+
+      const basaltPhaseText = (phase: string | undefined, state: string) => {
+        const ru = ctx.locale.locale().toLowerCase().startsWith("ru")
+        if (phase === "reading the prompt") return ru ? "читает промпт" : "reading prompt"
+        if (phase === "thinking") return ru ? "думает" : "thinking"
+        if (phase === "answering") return ru ? "отвечает" : "answering"
+        if (phase?.startsWith("writing a tool call"))
+          return ru ? "пишет вызов инструмента" : "writing a tool call"
+        if (phase === "tool call complete")
+          return ru ? "вызов инструмента готов" : "tool call complete"
+        return phase ?? state
       }
 
       // OpenRouter usage comes from GET /api/v1/key with the user's own key,
@@ -886,11 +977,13 @@ export default Plugin.define({
             setMemoryRunning(false)
             setContextInfo(undefined)
             setSpeedInfo(undefined)
+            setBasaltLive(undefined)
             void refreshStatus(true)
             void refreshArtifacts()
             void refreshMemory()
             void refreshContext()
             void refreshSpeed()
+            void pollBasaltLive()
             void refreshUsage()
             syncPermissions(session.id)
             void session.server.data.session.sync(session.id, { children: true }).catch(() => {})
@@ -906,7 +999,11 @@ export default Plugin.define({
               void refreshUsage()
               syncPermissions(session.id)
             }, 10000)
-            onCleanup(() => clearInterval(timer))
+            const liveTimer = setInterval(() => void pollBasaltLive(), 1000)
+            onCleanup(() => {
+              clearInterval(timer)
+              clearInterval(liveTimer)
+            })
           },
         ),
       )
@@ -1552,6 +1649,17 @@ export default Plugin.define({
                         )}
                       </For>
                     </div>
+                  </Show>
+                  <Show when={basaltLive()}>
+                    {(l) => (
+                      <div style={{ color: faint(), "font-size": "10px", "margin-top": "4px" }}>
+                        {basaltPhaseText(l().phase, l().state)} ·{" "}
+                        {Math.round(l().state === "reading" ? l().prefill : l().tokS).toLocaleString(
+                          ctx.locale.locale(),
+                        )}{" "}
+                        tok/s · {l().generated.toLocaleString(ctx.locale.locale())} tok
+                      </div>
+                    )}
                   </Show>
                   <Show when={speedInfo()}>
                     {(s) => (
@@ -2399,6 +2507,25 @@ export default Plugin.define({
       prevAttached = attached
       if (!browserGone && !regionClosedOverBrowser) return
       if (state !== "visible") ctx.layout.open(`${ctx.id}:main`, session)
+    })
+  },
+  main(ctx) {
+    ctx.provide(BasaltMetrics, {
+      get: async (input) => {
+        const url = input.url
+        if (!/^http:\/\/127\.0\.0\.1:\d+\/metrics$/.test(url)) return {}
+        const ctl = new AbortController()
+        const timer = setTimeout(() => ctl.abort(), 2000)
+        try {
+          const res = await fetch(url, { signal: ctl.signal })
+          if (!res.ok) return {}
+          return (await res.json()) as Record<string, unknown>
+        } catch {
+          return {}
+        } finally {
+          clearTimeout(timer)
+        }
+      },
     })
   },
 })
