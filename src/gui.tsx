@@ -85,6 +85,9 @@ const messages = {
     "speed.prefill": "Prefill",
     "speed.generation": "Generation",
     "speed.ttft": "TTFT",
+    "speed.cache": "Cache",
+    "speed.reasoning": "Reasoning",
+    "speed.avgStep": "Avg step",
     "context.left": "{{used}} / {{limit}} · {{percent}}% left until compaction",
     "context.noTrigger": "{{used}} / {{limit}} tokens",
     "sub.waiting": "waiting for permission",
@@ -188,6 +191,9 @@ const messages = {
     "speed.prefill": "Префилл",
     "speed.generation": "Генерация",
     "speed.ttft": "TTFT",
+    "speed.cache": "Кэш",
+    "speed.reasoning": "Reasoning",
+    "speed.avgStep": "Ср. шаг",
     "context.left": "{{used}} / {{limit}} · до компактизации осталось {{percent}}%",
     "context.noTrigger": "{{used}} / {{limit}} токенов",
     "sub.waiting": "ждёт разрешения",
@@ -311,7 +317,15 @@ export default Plugin.define({
         undefined,
       )
       const [speedInfo, setSpeedInfo] = createSignal<
-        { prefill: number; gen: number; ttft: number } | undefined
+        | {
+            prefill: number
+            gen: number
+            ttft: number
+            cacheHit: number
+            reasoningShare: number
+            avgStep: number
+          }
+        | undefined
       >(undefined)
       const [orInfo, setOrInfo] = createSignal<OpenRouterKeyData | undefined>(undefined)
       const [orError, setOrError] = createSignal<"invalid" | "network" | undefined>(undefined)
@@ -455,6 +469,10 @@ export default Plugin.define({
           let genTokens = 0
           let genTime = 0
           let ttftSum = 0
+          let cacheReadSum = 0
+          let cacheDenom = 0
+          let reasoningSum = 0
+          let stepDurSum = 0
           let steps = 0
           for (const m of out.data ?? []) {
             if (m.type !== "assistant" || !m.time.completed || !m.time.firstToken || !m.tokens)
@@ -467,6 +485,10 @@ export default Plugin.define({
             ttftSum += ttft
             genTokens += m.tokens.output + m.tokens.reasoning
             genTime += genDur
+            cacheReadSum += m.tokens.cache.read
+            cacheDenom += m.tokens.input + m.tokens.cache.read
+            reasoningSum += m.tokens.reasoning
+            stepDurSum += (m.time.completed - m.time.created) / 1000
             steps++
             if (steps >= 5) break
           }
@@ -475,9 +497,12 @@ export default Plugin.define({
             prefill: prefillTokens / prefillTime,
             gen: genTokens / genTime,
             ttft: ttftSum / steps,
+            cacheHit: cacheDenom > 0 ? (cacheReadSum / cacheDenom) * 100 : -1,
+            reasoningShare: genTokens > 0 ? (reasoningSum / genTokens) * 100 : 0,
+            avgStep: stepDurSum / steps,
           }
-          const sig = (s: { prefill: number; gen: number; ttft: number }) =>
-            `${s.prefill.toFixed(1)}|${s.gen.toFixed(1)}|${s.ttft.toFixed(3)}`
+          const sig = (s: typeof next) =>
+            `${s.prefill.toFixed(1)}|${s.gen.toFixed(1)}|${s.ttft.toFixed(3)}|${s.cacheHit?.toFixed(1) ?? ""}|${s.reasoningShare.toFixed(1)}|${s.avgStep.toFixed(1)}`
           const prev = speedInfo()
           if (!prev || sig(prev) !== sig(next)) setSpeedInfo(next)
         } catch {
@@ -1281,6 +1306,16 @@ export default Plugin.define({
         </div>
       )
 
+      // Compact row for the two-column speed metrics in Context.
+      const speedRow = (label: string, value: () => string) => (
+        <div style={{ display: "flex", "align-items": "center", gap: "6px", padding: "3px 0" }}>
+          <span style={{ color: muted(), "min-width": "62px", "flex-shrink": "0" }}>{label}</span>
+          <span style={{ overflow: "hidden", "text-overflow": "ellipsis", "white-space": "nowrap" }}>
+            {value()}
+          </span>
+        </div>
+      )
+
       const orButtonStyle = {
         background: "transparent",
         border: `1px solid ${line()}`,
@@ -1520,16 +1555,38 @@ export default Plugin.define({
                   </Show>
                   <Show when={speedInfo()}>
                     {(s) => (
-                      <div style={{ "margin-top": "4px" }}>
-                        {envRow(
-                          ctx.t("speed.prefill"),
-                          () => `${Math.round(s().prefill).toLocaleString(ctx.locale.locale())} tok/s`,
-                        )}
-                        {envRow(
-                          ctx.t("speed.generation"),
-                          () => `${Math.round(s().gen).toLocaleString(ctx.locale.locale())} tok/s`,
-                        )}
-                        {envRow(ctx.t("speed.ttft"), () => `${s().ttft.toFixed(2)} s`)}
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: "18px",
+                          "margin-top": "4px",
+                        }}
+                      >
+                        <div style={{ flex: "1", "min-width": "0" }}>
+                          {speedRow(
+                            ctx.t("speed.prefill"),
+                            () => `${Math.round(s().prefill).toLocaleString(ctx.locale.locale())} tok/s`,
+                          )}
+                          {speedRow(
+                            ctx.t("speed.generation"),
+                            () => `${Math.round(s().gen).toLocaleString(ctx.locale.locale())} tok/s`,
+                          )}
+                          {speedRow(ctx.t("speed.ttft"), () => `${s().ttft.toFixed(2)} s`)}
+                        </div>
+                        <div style={{ flex: "1", "min-width": "0" }}>
+                          {speedRow(ctx.t("speed.cache"), () =>
+                            s().cacheHit >= 0 ? `${Math.round(s().cacheHit)}%` : "—",
+                          )}
+                          {speedRow(
+                            ctx.t("speed.reasoning"),
+                            () => `${Math.round(s().reasoningShare)}%`,
+                          )}
+                          {speedRow(ctx.t("speed.avgStep"), () =>
+                            s().avgStep >= 10
+                              ? `${Math.round(s().avgStep)} s`
+                              : `${s().avgStep.toFixed(1)} s`,
+                          )}
+                        </div>
                       </div>
                     )}
                   </Show>
