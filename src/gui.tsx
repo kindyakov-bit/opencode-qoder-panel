@@ -93,6 +93,11 @@ const messages = {
     "speed.avgStep": "Avg step",
     "speed.diskRead": "Disk read",
     "speed.diskWrite": "Disk write",
+    "sys.title": "System",
+    "sys.cpu": "CPU",
+    "sys.ram": "RAM",
+    "sys.vram": "VRAM",
+    "sys.gpu": "GPU",
     "context.left": "{{used}} / {{limit}} · {{percent}}% left until compaction",
     "context.noTrigger": "{{used}} / {{limit}} tokens",
     "sub.waiting": "waiting for permission",
@@ -204,6 +209,11 @@ const messages = {
     "speed.avgStep": "Ср. шаг",
     "speed.diskRead": "Чтение диска",
     "speed.diskWrite": "Запись диска",
+    "sys.title": "Система",
+    "sys.cpu": "CPU",
+    "sys.ram": "RAM",
+    "sys.vram": "VRAM",
+    "sys.gpu": "GPU",
     "context.left": "{{used}} / {{limit}} · до компактизации осталось {{percent}}%",
     "context.noTrigger": "{{used}} / {{limit}} токенов",
     "sub.waiting": "ждёт разрешения",
@@ -270,6 +280,7 @@ const BasaltMetrics = Ipc.define({
 const SectionPrefs = Schema.Struct({
   memory: Schema.Boolean,
   context: Schema.Boolean,
+  system: Schema.Boolean,
   openRouter: Schema.Boolean,
   environment: Schema.Boolean,
   subagents: Schema.Boolean,
@@ -280,6 +291,7 @@ const SectionPrefs = Schema.Struct({
 type SectionKey =
   | "memory"
   | "context"
+  | "system"
   | "openRouter"
   | "environment"
   | "subagents"
@@ -307,6 +319,7 @@ export default Plugin.define({
     panelSections: Store.global(SectionPrefs, {
       memory: false,
       context: false,
+      system: false,
       openRouter: false,
       environment: false,
       subagents: false,
@@ -365,8 +378,20 @@ export default Plugin.define({
       >(undefined)
       let basaltUrl: string | undefined
       let basaltPolling = false
-      const [basaltDisk, setBasaltDisk] = createSignal<
-        { readMb: number; writeMb: number } | undefined
+      const [basaltSystem, setBasaltSystem] = createSignal<
+        | {
+            cpu: number
+            ramUsed: number
+            ramTotal: number
+            gpuUtil: number
+            vramUsed: number
+            vramTotal: number
+            temp: number
+            power: number
+            readMb: number
+            writeMb: number
+          }
+        | undefined
       >(undefined)
       let prevWriteBytes: number | undefined
       let prevWriteTime = 0
@@ -582,6 +607,7 @@ export default Plugin.define({
         if (basaltPolling) return
         if (contextInfo()?.window.model?.providerID !== "basalt") {
           if (basaltLive()) setBasaltLive(undefined)
+          if (basaltSystem()) setBasaltSystem(undefined)
           return
         }
         basaltPolling = true
@@ -596,7 +622,7 @@ export default Plugin.define({
           const hw = data?.hardware as Record<string, unknown> | undefined
           const conv = data?.conversation as Record<string, unknown> | undefined
           const readMb = num(hw?.disk_read_mb)
-          let writeMb = basaltDisk()?.writeMb ?? 0
+          let writeMb = basaltSystem()?.writeMb ?? 0
           const written = conv?.disk_written_bytes
           if (typeof written === "number") {
             const nowMs = Date.now()
@@ -612,13 +638,26 @@ export default Plugin.define({
             prevWriteBytes = written
             prevWriteTime = nowMs
           }
-          const prevDisk = basaltDisk()
-          if (
-            !prevDisk ||
-            Math.round(prevDisk.readMb) !== Math.round(readMb) ||
-            Math.round(prevDisk.writeMb) !== Math.round(writeMb)
-          ) {
-            setBasaltDisk({ readMb, writeMb })
+          if (hw) {
+            const gpu = (
+              Array.isArray(hw.gpus) ? (hw.gpus[0] as Record<string, unknown>) : undefined
+            )
+            const sysNext = {
+              cpu: num(hw.cpu),
+              ramUsed: num(hw.ram_used),
+              ramTotal: num(hw.ram_total),
+              gpuUtil: num(gpu?.util),
+              vramUsed: num(gpu?.mem_used),
+              vramTotal: num(gpu?.mem_total),
+              temp: num(gpu?.temp),
+              power: num(gpu?.power),
+              readMb,
+              writeMb,
+            }
+            const sysSig = (s: typeof sysNext) =>
+              `${Math.round(s.cpu)}|${Math.round(s.ramUsed / 1048576)}|${Math.round(s.gpuUtil)}|${Math.round(s.vramUsed / 1048576)}|${Math.round(s.temp)}|${Math.round(s.power)}|${Math.round(s.readMb)}|${Math.round(s.writeMb)}`
+            const prevSys = basaltSystem()
+            if (!prevSys || sysSig(prevSys) !== sysSig(sysNext)) setBasaltSystem(sysNext)
           }
           const live = data?.live as Record<string, unknown> | undefined
           const state = typeof live?.state === "string" ? live.state : ""
@@ -640,7 +679,7 @@ export default Plugin.define({
           if (!prev || sig(prev) !== sig(next)) setBasaltLive(next)
         } catch {
           if (basaltLive()) setBasaltLive(undefined)
-          if (basaltDisk()) setBasaltDisk(undefined)
+          if (basaltSystem()) setBasaltSystem(undefined)
         } finally {
           basaltPolling = false
         }
@@ -1025,7 +1064,7 @@ export default Plugin.define({
             setContextInfo(undefined)
             setSpeedInfo(undefined)
             setBasaltLive(undefined)
-            setBasaltDisk(undefined)
+            setBasaltSystem(undefined)
             prevWriteBytes = undefined
             void refreshStatus(true)
             void refreshArtifacts()
@@ -1761,16 +1800,47 @@ export default Plugin.define({
                       </div>
                     )}
                   </Show>
-                  <Show when={basaltDisk()}>
-                    {(d) => (
-                      <div style={{ color: faint(), "font-size": "10px", "margin-top": "4px" }}>
-                        {ctx.t("speed.diskRead")}{" "}
-                        {Math.round(d().readMb).toLocaleString(ctx.locale.locale())} MB/s ·{" "}
-                        {ctx.t("speed.diskWrite")}{" "}
-                        {Math.round(d().writeMb).toLocaleString(ctx.locale.locale())} MB/s
-                      </div>
-                    )}
                   </Show>
+                </section>
+              )
+            }}
+          </Show>
+
+          <Show when={basaltSystem()}>
+            {(sys) => {
+              const gb = (n: number) => `${(n / 1073741824).toFixed(1)} GB`
+              const pct = (used: number, total: number) =>
+                total > 0 ? Math.round((used / total) * 100) : 0
+              return (
+                <section>
+                  {heading(ctx.t("sys.title"), "system")}
+                  <Show when={!collapsed("system")}>
+                    {envRow(ctx.t("sys.cpu"), () => `${Math.round(sys().cpu)}%`)}
+                    {envRow(
+                      ctx.t("sys.ram"),
+                      () =>
+                        `${gb(sys().ramUsed)} / ${gb(sys().ramTotal)} · ${pct(sys().ramUsed, sys().ramTotal)}%`,
+                    )}
+                    {envRow(
+                      ctx.t("sys.vram"),
+                      () =>
+                        `${gb(sys().vramUsed)} / ${gb(sys().vramTotal)} · ${pct(sys().vramUsed, sys().vramTotal)}%`,
+                    )}
+                    {envRow(
+                      ctx.t("sys.gpu"),
+                      () =>
+                        `${Math.round(sys().gpuUtil)}% · ${Math.round(sys().temp)}°C · ${Math.round(sys().power)} W`,
+                    )}
+                    {envRow(
+                      ctx.t("speed.diskRead"),
+                      () =>
+                        `${Math.round(sys().readMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                    )}
+                    {envRow(
+                      ctx.t("speed.diskWrite"),
+                      () =>
+                        `${Math.round(sys().writeMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                    )}
                   </Show>
                 </section>
               )
