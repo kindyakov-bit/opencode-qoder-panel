@@ -651,7 +651,7 @@ export default Plugin.define({
             prevWriteBytes = written
             prevWriteTime = nowMs
           }
-          if (hw) {
+          if (hw && (typeof hw.ram_used === "number" || Array.isArray(hw.gpus))) {
             const gpu = (
               Array.isArray(hw.gpus) ? (hw.gpus[0] as Record<string, unknown>) : undefined
             )
