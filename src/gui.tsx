@@ -507,6 +507,7 @@ export default Plugin.define({
             power: number
             readMb: number
             writeMb: number
+            diskPct: number
           }
         | undefined
       >(undefined)
@@ -782,9 +783,10 @@ export default Plugin.define({
               power: num(gpu?.power),
               readMb,
               writeMb,
+              diskPct: typeof payload.diskPct === "number" ? payload.diskPct : -1,
             }
             const sysSig = (s: typeof sysNext) =>
-              `${Math.round(s.cpu)}|${Math.round(s.ramUsed / 1048576)}|${Math.round(s.gpuUtil)}|${Math.round(s.vramUsed / 1048576)}|${Math.round(s.temp)}|${Math.round(s.power)}|${Math.round(s.readMb)}|${Math.round(s.writeMb)}`
+              `${Math.round(s.cpu)}|${Math.round(s.ramUsed / 1048576)}|${Math.round(s.gpuUtil)}|${Math.round(s.vramUsed / 1048576)}|${Math.round(s.temp)}|${Math.round(s.power)}|${Math.round(s.readMb)}|${Math.round(s.writeMb)}|${Math.round(s.diskPct)}`
             const prevSys = basaltSystem()
             if (!prevSys || sysSig(prevSys) !== sysSig(sysNext)) setBasaltSystem(sysNext)
           }
@@ -2086,7 +2088,10 @@ export default Plugin.define({
                           ctx.t("speed.diskRead"),
                           () =>
                             `${Math.round(sys().readMb).toLocaleString(ctx.locale.locale())} MB/s`,
-                          () => Math.min(100, sys().readMb / 10),
+                          () =>
+                            sys().diskPct >= 0
+                              ? Math.min(100, sys().diskPct)
+                              : Math.min(100, sys().readMb / 10),
                         )}
                       </div>
                       <div style={{ flex: "1", "min-width": "0" }}>
@@ -2953,6 +2958,7 @@ export default Plugin.define({
     })
   },
   main(ctx) {
+    let diskCache: { t: number; data: { diskPct: number; diskQueue: number } } | undefined
     ctx.provide(BasaltMetrics, {
       get: async (input) => {
         // input.url is the routed provider's baseURL; only loopback origins
@@ -2982,26 +2988,70 @@ export default Plugin.define({
             clearTimeout(timer)
           }
         }
+        let result: Record<string, unknown> = {}
         try {
           const r = await attempt("/metrics", "application/json")
           if (r && (r.headers.get("content-type") ?? "").includes("json")) {
             const data = await r.json()
-            if (data && typeof data === "object") return { kind: "json", data }
+            if (data && typeof data === "object") result = { kind: "json", data }
           }
         } catch {}
-        try {
-          const r = await attempt("/slots")
-          if (r) return { kind: "slots", data: await r.json() }
-        } catch {}
-        try {
-          const r = await attempt("/metrics", "text/plain")
-          if (r) {
-            const text = await r.text()
-            if (text.includes("tok_s") || text.includes("tokens"))
-              return { kind: "prometheus", text }
+        if (Object.keys(result).length === 0) {
+          try {
+            const r = await attempt("/slots")
+            if (r) result = { kind: "slots", data: await r.json() }
+          } catch {}
+        }
+        if (Object.keys(result).length === 0) {
+          try {
+            const r = await attempt("/metrics", "text/plain")
+            if (r) {
+              const text = await r.text()
+              if (text.includes("tok_s") || text.includes("tokens"))
+                result = { kind: "prometheus", text }
+            }
+          } catch {}
+        }
+        // Windows disk active time (% Disk Time, as in Task Manager):
+        // throughput alone understates stalls from many small random reads
+        // (50 MB/s can still mean a saturated disk), so surface the busy
+        // fraction as well. WMI formatted data works even where the PDH
+        // counters behind typeperf/Get-Counter are broken.
+        let diskPct = -1
+        let diskQueue = -1
+        if (process.platform === "win32") {
+          const now = Date.now()
+          if (diskCache && now - diskCache.t < 2000) {
+            diskPct = diskCache.data.diskPct
+            diskQueue = diskCache.data.diskQueue
+          } else {
+            try {
+              const { execFile } = await import("node:child_process")
+              const stdout = await new Promise<string>((resolve) => {
+                execFile(
+                  "powershell.exe",
+                  [
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Where-Object Name -eq '_Total' | Select-Object PercentDiskTime,CurrentDiskQueueLength | ConvertTo-Json -Compress)",
+                  ],
+                  { timeout: 4000, windowsHide: true },
+                  (err, out) => resolve(err ? "" : out),
+                )
+              })
+              const j = JSON.parse(stdout) as {
+                PercentDiskTime?: unknown
+                CurrentDiskQueueLength?: unknown
+              }
+              diskPct = typeof j.PercentDiskTime === "number" ? j.PercentDiskTime : -1
+              diskQueue =
+                typeof j.CurrentDiskQueueLength === "number" ? j.CurrentDiskQueueLength : -1
+              if (diskPct >= 0) diskCache = { t: Date.now(), data: { diskPct, diskQueue } }
+            } catch {}
           }
-        } catch {}
-        return {}
+        }
+        return { ...result, diskPct, diskQueue }
       },
     })
   },
