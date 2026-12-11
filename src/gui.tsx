@@ -38,6 +38,9 @@ const messages = {
     "panel.refreshAll": "↻ Refresh all",
     "panel.refreshAllHint": "Refresh changed files, context, limits, artifacts and permissions",
     "sub.title": "Subagents",
+    "sub.clearDone": "Clear finished",
+    "sub.more": "Show {{count}} more finished",
+    "sub.less": "Show less",
     "sub.none": "No subagents yet",
     "sub.running": "running",
     "sub.succeeded": "done",
@@ -144,6 +147,9 @@ const messages = {
     "panel.refreshAll": "↻ Обновить всё",
     "panel.refreshAllHint": "Обновить изменённые файлы, контекст, лимиты, артефакты и разрешения",
     "sub.title": "Субагенты",
+    "sub.clearDone": "Очистить завершённых",
+    "sub.more": "Показать ещё {{count}} завершённых",
+    "sub.less": "Свернуть",
     "sub.none": "Субагентов ещё не было",
     "sub.running": "работает",
     "sub.succeeded": "готово",
@@ -319,6 +325,8 @@ export default Plugin.define({
       const [files, setFiles] = createSignal<readonly VcsFileStatus[]>([])
       const [loading, setLoading] = createSignal(false)
       const [expanded, setExpanded] = createSignal(false)
+      const [dismissedSubs, setDismissedSubs] = createSignal<readonly string[]>([])
+      const [showAllSubs, setShowAllSubs] = createSignal(false)
       const [artifacts, setArtifacts] = createSignal<readonly ArtifactInfo[]>([])
       const [artifactsDisabled, setArtifactsDisabled] = createSignal(false)
       const [committing, setCommitting] = createSignal(false)
@@ -969,6 +977,8 @@ export default Plugin.define({
           () => {
             const session = props.session()
             setExpanded(false)
+            setDismissedSubs([])
+            setShowAllSubs(false)
             setMemoryCompleted(undefined)
             setMemoryRunning(false)
             setContextInfo(undefined)
@@ -1070,6 +1080,25 @@ export default Plugin.define({
       }
 
       const shells = () => props.session().background.filter((t) => t.type === "shell")
+
+      // Active subagents always show; finished ones are capped to the latest
+      // few (expandable) and can be cleared dismissed for this session view.
+      const subActive = (info: SessionInfo) =>
+        pendingCount(info.id) > 0 ||
+        props.session().server.data.session.status(info.id) === "running"
+      const activeSubs = createMemo(() => subagents().filter(subActive))
+      const finishedSubs = createMemo(() =>
+        subagents().filter((i) => !subActive(i) && !dismissedSubs().includes(i.id)),
+      )
+      const shownFinished = createMemo(() =>
+        showAllSubs() ? finishedSubs() : finishedSubs().slice(-3),
+      )
+      const visibleSubs = createMemo(() => [...activeSubs(), ...shownFinished()])
+      const clearFinishedSubs = () =>
+        setDismissedSubs([
+          ...dismissedSubs(),
+          ...subagents().filter((i) => !subActive(i)).map((i) => i.id),
+        ])
 
       // Memory (last compaction summary) comes from refreshMemory() above.
 
@@ -2024,7 +2053,18 @@ export default Plugin.define({
           </section>
 
           <section>
-            {heading(ctx.t("sub.title"), "subagents")}
+            <div style={{ display: "flex", "align-items": "center", "justify-content": "space-between" }}>
+              {heading(ctx.t("sub.title"), "subagents")}
+              <Show when={finishedSubs().length > 0}>
+                <button
+                  type="button"
+                  onClick={clearFinishedSubs}
+                  style={{ ...orButtonStyle, "margin-bottom": "6px" }}
+                >
+                  {ctx.t("sub.clearDone")}
+                </button>
+              </Show>
+            </div>
             <Show when={!collapsed("subagents")}>
             <Show when={pendingCount(props.session().id) > 0}>
               <div
@@ -2100,7 +2140,7 @@ export default Plugin.define({
                   </div>
                 )}
               </For>
-              <For each={subagents()}>
+              <For each={visibleSubs()}>
                 {(info) => {
                   const st = () => subStatus(info)
                   return (
@@ -2152,6 +2192,27 @@ export default Plugin.define({
                   )
                 }}
               </For>
+              <Show when={finishedSubs().length > 3}>
+                <button
+                  type="button"
+                  onClick={() => setShowAllSubs((v) => !v)}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: muted(),
+                    "font-size": "11px",
+                    padding: "4px 6px",
+                    cursor: "pointer",
+                    "text-align": "left",
+                  }}
+                >
+                  {showAllSubs()
+                    ? ctx.t("sub.less")
+                    : ctx.t("sub.more", {
+                        count: finishedSubs().length - shownFinished().length,
+                      })}
+                </button>
+              </Show>
             </Show>
             </Show>
           </section>
