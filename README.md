@@ -6,7 +6,12 @@ to hunt for into one pinned tab in the side strip:
 
 ![Overview panel](docs/screenshot.png)
 
-*Mockup with illustrative data.*
+*Mockup with illustrative data. Shown in English — the default/fallback language.*
+
+<details>
+<summary>Chinese (Simplified) UI</summary>
+<img src="docs/screenshot-zh.png" width="360" alt="Panel in Chinese">
+</details>
 
 - **Memory** — the latest compaction summary of the current session, rendered
   as readable text (headings, lists, inline code), fetched from the server so
@@ -56,6 +61,9 @@ to hunt for into one pinned tab in the side strip:
 - **Artifacts** — artifacts of the current session; clicking one opens it in
   OpenCode's built-in browser pane, and the Overview tab automatically comes
   back when the browser pane is collapsed.
+- **Languages** — English (default fallback), Russian and Simplified
+  Chinese. The panel follows the OpenCode interface language (the system
+  language): Chinese or Russian when selected, English for everything else.
 
 Section headings are clickable to collapse/expand a section; the collapsed
 state persists across sessions and restarts. The panel also opens itself
