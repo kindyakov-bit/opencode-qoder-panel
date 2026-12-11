@@ -341,7 +341,14 @@ export default Plugin.define({
         | undefined
       >(undefined)
       const [basaltLive, setBasaltLive] = createSignal<
-        | { state: string; phase: string | undefined; tokS: number; prefill: number; generated: number }
+        | {
+            state: string
+            phase: string | undefined
+            tokS: number
+            prefill: number
+            generated: number
+            elapsed: number
+          }
         | undefined
       >(undefined)
       let basaltUrl: string | undefined
@@ -577,9 +584,10 @@ export default Plugin.define({
             tokS: num(live.tok_s),
             prefill: num(live.prefill_tok_s_mean),
             generated: num(live.generated),
+            elapsed: num(live.elapsed_s),
           }
           const sig = (s: typeof next) =>
-            `${s.state}|${s.phase ?? ""}|${s.tokS.toFixed(1)}|${s.prefill.toFixed(1)}|${s.generated}`
+            `${s.state}|${s.phase ?? ""}|${s.tokS.toFixed(1)}|${s.prefill.toFixed(1)}|${s.generated}|${s.elapsed.toFixed(1)}`
           const prev = basaltLive()
           if (!prev || sig(prev) !== sig(next)) setBasaltLive(next)
         } catch {
@@ -587,18 +595,6 @@ export default Plugin.define({
         } finally {
           basaltPolling = false
         }
-      }
-
-      const basaltPhaseText = (phase: string | undefined, state: string) => {
-        const ru = ctx.locale.locale().toLowerCase().startsWith("ru")
-        if (phase === "reading the prompt") return ru ? "читает промпт" : "reading prompt"
-        if (phase === "thinking") return ru ? "думает" : "thinking"
-        if (phase === "answering") return ru ? "отвечает" : "answering"
-        if (phase?.startsWith("writing a tool call"))
-          return ru ? "пишет вызов инструмента" : "writing a tool call"
-        if (phase === "tool call complete")
-          return ru ? "вызов инструмента готов" : "tool call complete"
-        return phase ?? state
       }
 
       // OpenRouter usage comes from GET /api/v1/key with the user's own key,
@@ -1650,17 +1646,6 @@ export default Plugin.define({
                       </For>
                     </div>
                   </Show>
-                  <Show when={basaltLive()}>
-                    {(l) => (
-                      <div style={{ color: faint(), "font-size": "10px", "margin-top": "4px" }}>
-                        {basaltPhaseText(l().phase, l().state)} ·{" "}
-                        {Math.round(l().state === "reading" ? l().prefill : l().tokS).toLocaleString(
-                          ctx.locale.locale(),
-                        )}{" "}
-                        tok/s · {l().generated.toLocaleString(ctx.locale.locale())} tok
-                      </div>
-                    )}
-                  </Show>
                   <Show when={speedInfo()}>
                     {(s) => (
                       <div
@@ -1671,15 +1656,22 @@ export default Plugin.define({
                         }}
                       >
                         <div style={{ flex: "1", "min-width": "0" }}>
-                          {speedRow(
-                            ctx.t("speed.prefill"),
-                            () => `${Math.round(s().prefill).toLocaleString(ctx.locale.locale())} tok/s`,
-                          )}
-                          {speedRow(
-                            ctx.t("speed.generation"),
-                            () => `${Math.round(s().gen).toLocaleString(ctx.locale.locale())} tok/s`,
-                          )}
-                          {speedRow(ctx.t("speed.ttft"), () => `${s().ttft.toFixed(2)} s`)}
+                          {speedRow(ctx.t("speed.prefill"), () => {
+                            const l = basaltLive()
+                            const v = l?.state === "reading" ? l.prefill : s().prefill
+                            return `${Math.round(v).toLocaleString(ctx.locale.locale())} tok/s`
+                          })}
+                          {speedRow(ctx.t("speed.generation"), () => {
+                            const l = basaltLive()
+                            const v = l?.state === "generating" ? l.tokS : s().gen
+                            return `${Math.round(v).toLocaleString(ctx.locale.locale())} tok/s`
+                          })}
+                          {speedRow(ctx.t("speed.ttft"), () => {
+                            const l = basaltLive()
+                            return l?.state === "reading"
+                              ? `${l.elapsed.toFixed(2)} s`
+                              : `${s().ttft.toFixed(2)} s`
+                          })}
                         </div>
                         <div style={{ flex: "1", "min-width": "0" }}>
                           {speedRow(ctx.t("speed.cache"), () =>
@@ -1689,11 +1681,10 @@ export default Plugin.define({
                             ctx.t("speed.reasoning"),
                             () => `${Math.round(s().reasoningShare)}%`,
                           )}
-                          {speedRow(ctx.t("speed.avgStep"), () =>
-                            s().avgStep >= 10
-                              ? `${Math.round(s().avgStep)} s`
-                              : `${s().avgStep.toFixed(1)} s`,
-                          )}
+                          {speedRow(ctx.t("speed.avgStep"), () => {
+                            const v = basaltLive()?.elapsed ?? s().avgStep
+                            return v >= 10 ? `${Math.round(v)} s` : `${v.toFixed(1)} s`
+                          })}
                         </div>
                       </div>
                     )}
