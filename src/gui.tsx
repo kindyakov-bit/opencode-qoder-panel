@@ -1868,8 +1868,11 @@ export default Plugin.define({
                           () =>
                             sys().ramTotal > 0 ? (sys().ramUsed / sys().ramTotal) * 100 : 0,
                         )}
-                        {sysRow(ctx.t("speed.diskRead"), () =>
-                          `${Math.round(sys().readMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                        {sysRow(
+                          ctx.t("speed.diskRead"),
+                          () =>
+                            `${Math.round(sys().readMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                          () => Math.min(100, sys().readMb / 10),
                         )}
                       </div>
                       <div style={{ flex: "1", "min-width": "0" }}>
@@ -1885,8 +1888,11 @@ export default Plugin.define({
                             `${Math.round(sys().gpuUtil)}% · ${Math.round(sys().temp)}°C`,
                           () => sys().gpuUtil,
                         )}
-                        {sysRow(ctx.t("speed.diskWrite"), () =>
-                          `${Math.round(sys().writeMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                        {sysRow(
+                          ctx.t("speed.diskWrite"),
+                          () =>
+                            `${Math.round(sys().writeMb).toLocaleString(ctx.locale.locale())} MB/s`,
+                          () => Math.min(100, sys().writeMb / 10),
                         )}
                       </div>
                     </div>
