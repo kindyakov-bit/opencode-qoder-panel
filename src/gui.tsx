@@ -1884,8 +1884,7 @@ export default Plugin.define({
                         )}
                         {sysRow(
                           ctx.t("sys.gpu"),
-                          () =>
-                            `${Math.round(sys().gpuUtil)}% · ${Math.round(sys().temp)}°C`,
+                          () => `${Math.round(sys().gpuUtil)}%`,
                           () => sys().gpuUtil,
                         )}
                         {sysRow(
