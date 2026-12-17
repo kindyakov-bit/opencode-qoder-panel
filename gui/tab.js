@@ -104,20 +104,20 @@ function panel(view, props, data, i18n) {
           const base = Math.max(1, win.compactionTrigger || win.limit || 1);
           const ratio = Math.min(1, (win.measured || 0) / base);
           const nodes = [
-            ui.row({ justify: "between", align: "center", mb: 6 },
+            ui.row({ justify: "between", align: "center", mb: 6, wrap: true, gap: 8 },
               [ui.row({ gap: 8, align: "center" }, [ui.text(t("context.title"), { size: 10, weight: "semibold", color: "text-weak", tracking: 0.5 }),
                 info.compactionCount > 0 ? ui.text(t("context.compactions", { count: info.compactionCount }), { size: 10, color: "text-weaker" }) : null].filter(Boolean)),
                ui.button({ text: (data.memory && data.memory.running) ? t("context.compacting") : t("context.compactNow"), size: "small", disabled: !!(data.memory && data.memory.running), onPress: () => { void data.actions.compactNow(sessionId); } })]
             ),
-            win.model ? ui.text(win.model.id, { size: 11, color: "text-weak", mb: 4 }) : null,
+            win.model ? ui.text(win.model.id, { size: 11, color: "text-weak", mb: 4, wrap: true }) : null,
             ui.frame({ h: 6, radius: 3, fill: "surface-2", clip: true },
               [ui.box({ h: 6, radius: 3, w: ratio * 100 + "%", fill: loadColor(ratio * 100) })]
             ),
-            ui.text(win.compactionTrigger ? t("context.left", { used: fmtTokens(win.measured || 0), limit: fmtTokens(win.limit || 0), percent: Math.max(0, Math.round((1 - ratio) * 100)) }) : t("context.noTrigger", { used: fmtTokens(win.measured || 0), limit: fmtTokens(win.limit || 0) }), { size: 10, color: "text-weaker", mt: 4 }),
+            ui.text(win.compactionTrigger ? t("context.left", { used: fmtTokens(win.measured || 0), limit: fmtTokens(win.limit || 0), percent: Math.max(0, Math.round((1 - ratio) * 100)) }) : t("context.noTrigger", { used: fmtTokens(win.measured || 0), limit: fmtTokens(win.limit || 0) }), { size: 10, color: "text-weaker", mt: 4, wrap: true }),
           ];
           const buckets = (info.buckets || []).filter((b) => b.tokens > 0).sort((a, b) => b.tokens - a.tokens).slice(0, 3);
           if (buckets.length > 0) {
-            nodes.push(ui.box({ mt: 2 }, [ui.text(buckets.map((b, i) => (i > 0 ? " · " : "") + bucketLabel(b.id, i18n) + " " + fmtTokens(b.tokens)).join(""), { size: 10, color: "text-weaker" })]));
+            nodes.push(ui.text(buckets.map((b, i) => (i > 0 ? " · " : "") + bucketLabel(b.id, i18n) + " " + fmtTokens(b.tokens)).join(""), { size: 10, color: "text-weaker", wrap: true, mt: 2 }));
           }
           const sp = data.speed;
           const live = data.basaltLive;
