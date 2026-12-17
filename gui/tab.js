@@ -10,7 +10,7 @@ const USAGE_PROVIDERS = ["openrouter", "opencode", "opencode-zen"];
 function sectionHeading(t, key, data) {
   const coll = data.collapsed(key);
   const titleKey = key === "openRouter" ? "usage.title" : sectionTitleKey(key);
-  return ui.row({ gap: 8, align: "center", mb: 6, cursor: "pointer", onPress: () => data.setters.toggleSection(key) },
+  return ui.row({ gap: 8, align: "center", mb: 4, cursor: "pointer", onPress: () => data.setters.toggleSection(key) },
     [ui.text((coll ? "▸ " : "▾ ") + t(titleKey), { size: 10, weight: "semibold", color: "text-weak", tracking: 0.5 })]
   );
 }
@@ -24,7 +24,13 @@ function sectionBody(data, key, build) {
   // ui.box stacks children on top of each other; sections need a real column,
   // and build() may return either a single node or a (possibly null-filled) array.
   const kids = Array.isArray(inner) ? inner.filter((n) => n !== null && n !== false && n !== undefined) : [inner];
-  return ui.col({ pt: 6, pb: 2, gap: 4 }, kids);
+  return ui.col({ pt: 2, pb: 2, gap: 4 }, kids);
+}
+// section() groups a heading with its body in ONE column, so the root gap
+// applies only between sections — not between a heading and its own content.
+function section(t, key, data, build) {
+  const body = sectionBody(data, key, build);
+  return ui.col({ gap: 0 }, [sectionHeading(t, key, data), body].filter((n) => n !== null && n !== false && n !== undefined));
 }
 function mutedLabel(text) { return ui.text(text, { size: 10, color: "text-weaker" }); }
 function fmtWhen(v) {
@@ -80,8 +86,7 @@ function panel(view, props, data, i18n) {
         ),
 
         // ---------- Memory ----------
-        sectionHeading(t, "memory", data),
-        sectionBody(data, "memory", () => {
+        section(t, "memory", data, () => {
           const mem = data.memory;
           const nodes = [];
           if (mem && mem.running) nodes.push(mutedLabel(t("mem.running")));
@@ -96,8 +101,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- Context ----------
-        sectionHeading(t, "context", data),
-        sectionBody(data, "context", () => {
+        section(t, "context", data, () => {
           const info = data.context;
           const win = info && info.window;
           if (!info || !win) return null;
@@ -138,8 +142,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- System ----------
-        sectionHeading(t, "system", data),
-        sectionBody(data, "system", () => {
+        section(t, "system", data, () => {
           const winModel = data.context && data.context.window ? data.context.window.model : null;
           const showSys = data.basaltSystem || (winModel && winModel.providerID === "basalt");
           if (!showSys) return null;
@@ -161,8 +164,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- Limits ----------
-        sectionHeading(t, "openRouter", data),
-        sectionBody(data, "openRouter", () => {
+        section(t, "openRouter", data, () => {
           const sel = data.selectedProviders();
           const hasOrKey = !!data.orKey;
           const orKeyHint = hasOrKey ? t("or.changeKey") : t("or.setKey");
@@ -184,8 +186,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- Environment ----------
-        sectionHeading(t, "environment", data),
-        sectionBody(data, "environment", () => {
+        section(t, "environment", data, () => {
           const e = data.envInfo;
           return ui.col({ gap: 3 },
             [statRow(t("env.project"), ui.text(e.project || directory, { size: 11, color: "text-base", noWrap: true, truncate: true, grow: 1, minW: 0 })),
@@ -200,8 +201,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- Subagents ----------
-        sectionHeading(t, "subagents", data),
-        sectionBody(data, "subagents", () => {
+        section(t, "subagents", data, () => {
           const subs = Array.isArray(data.subagents) ? data.subagents : [];
           const dismissed = Array.isArray(data.dismissedSubs) ? data.dismissedSubs : [];
           const active = subs.filter((s) => subActive(s));
@@ -221,8 +221,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- Skills & MCP ----------
-        sectionHeading(t, "skillsMcp", data),
-        sectionBody(data, "skillsMcp", () => {
+        section(t, "skillsMcp", data, () => {
           const skills = Array.isArray(data.skills) ? data.skills : [];
           const mcp = Array.isArray(data.mcp) ? data.mcp : [];
           if (skills.length === 0 && mcp.length === 0) return mutedLabel(t("sm.none"));
@@ -240,8 +239,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- Changed files ----------
-        sectionHeading(t, "changedFiles", data),
-        sectionBody(data, "changedFiles", () => {
+        section(t, "changedFiles", data, () => {
           const files = Array.isArray(data.files) ? data.files : [];
           if (files.length === 0) return mutedLabel(t("art.none"));
           const totals = files.reduce((acc, f) => ({ add: acc.add + (f.additions || 0), del: acc.del + (f.deletions || 0) }), { add: 0, del: 0 });
@@ -259,8 +257,7 @@ function panel(view, props, data, i18n) {
         }),
 
         // ---------- Artifacts ----------
-        sectionHeading(t, "artifacts", data),
-        sectionBody(data, "artifacts", () => {
+        section(t, "artifacts", data, () => {
           if (data.artifactsDisabled) return mutedLabel(t("artifact.disabled"));
           const arts = Array.isArray(data.artifacts) ? data.artifacts : [];
           if (arts.length === 0) return mutedLabel(t("artifact.none"));
