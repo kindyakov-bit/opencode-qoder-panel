@@ -231,7 +231,7 @@ function panel(view, props, data, i18n) {
                 [ui.text(s.name || s.id, { size: 11, color: "text-base", noWrap: true, truncate: true, help: s.path })])
               )]) : null,
              mcp.length ? ui.col({ gap: 2 }, [ui.text(t("sm.mcp"), { size: 11, weight: "semibold", color: "text-weak" }),
-               ...mcp.map((s) => ui.row({ gap: 8, align: "center", mb: 1 },
+               ...mcp.map((s) => ui.row({ gap: 8, align: "center", mb: 1, help: mcpStatusLabel(s.status && s.status.status, t) },
                  [statusDot(mcpDotColor(s.status && s.status.status)),
                   ui.text(s.title || s.name || s.id, { size: 11, color: "text-base", noWrap: true, truncate: true, grow: 1, minW: 0 })]
                ))]) : null].filter(Boolean)
@@ -307,6 +307,11 @@ function mcpDotColor(st) {
   return "#6b6a63";
 }
 function statusDot(color) { return ui.box({ w: 7, h: 7, radius: 4, fill: color }); }
+function mcpStatusLabel(st, t) {
+  const m = { connected: "sm.connected", pending: "sm.pending", disabled: "sm.disabled", failed: "sm.failed", needs_auth: "sm.needsAuth" };
+  if (st && m[st]) return t(m[st]);
+  return st || "?";
+}
 function subagentRow(t, s, data) {
   let statusText, dotColor;
   if (s.status === "waiting-permission") { statusText = t("sub.waiting"); dotColor = "#d29922"; }
