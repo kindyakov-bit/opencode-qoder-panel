@@ -152,12 +152,12 @@ function panel(view, props, data, i18n) {
               [ui.col({ gap: 2, minW: 0, grow: 1 },
                 [statRow(t("sys.cpu"), ui.text((sys ? Math.round(sys.cpu) : "—") + "%", { size: 11, color: "text-base" }), () => sys ? sys.cpu : 0),
                  statRow(t("sys.ram"), ui.text((sys ? pct(sys.ramUsed, sys.ramTotal) : "—") + "%", { size: 11, color: "text-base" }), () => sys && sys.ramTotal > 0 ? (sys.ramUsed / sys.ramTotal) * 100 : 0),
-                 statRow(t("speed.diskRead"), ui.text(sys ? Math.round(sys.readMb).toLocaleString() + " MB/s" : "—", { size: 11, color: "text-base" }), () => sys ? Math.min(100, sys.diskPct >= 0 ? sys.diskPct : sys.readMb / 10) : 0)]
+                 statRow(t("speed.diskRead"), ui.text(sys ? Math.round(sys.readMb).toLocaleString() + " MB/s" : "—", { size: 11, color: "text-base" }), () => sys ? Math.min(100, sys.diskPct >= 0 ? sys.diskPct : sys.readMb / 6) : 0)]
               ),
                ui.col({ gap: 2, minW: 0, grow: 1 },
                 [statRow(t("sys.gpu"), ui.text((sys ? Math.round(sys.gpuUtil) : "—") + "%", { size: 11, color: "text-base" }), () => sys ? sys.gpuUtil : 0),
                  statRow(t("sys.vram"), ui.text((sys ? pct(sys.vramUsed, sys.vramTotal) : "—") + "%", { size: 11, color: "text-base" }), () => sys && sys.vramTotal > 0 ? (sys.vramUsed / sys.vramTotal) * 100 : 0),
-                 statRow(t("speed.diskWrite"), ui.text(sys ? Math.round(sys.writeMb).toLocaleString() + " MB/s" : "—", { size: 11, color: "text-base" }), () => Math.min(100, (sys ? sys.writeMb : 0) / 10))]
+                 statRow(t("speed.diskWrite"), ui.text(sys ? Math.round(sys.writeMb).toLocaleString() + " MB/s" : "—", { size: 11, color: "text-base" }), () => Math.min(100, (sys ? sys.writeMb : 0) / 2.5))]
               )]
             )]
           );

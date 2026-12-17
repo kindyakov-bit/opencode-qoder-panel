@@ -256,6 +256,13 @@ function createData(ctx) {
           temp: num(gpu.temp), power: num(gpu.power),
           readMb: num(hw.disk_read_mb), writeMb: 0, diskPct: -1,
         };
+        // disk_hist: ~60 samples of read MB/s (≈1/s). Smooth the tail so the bar
+        // reflects sustained expert-streaming load instead of flickering spikes.
+        const dh = Array.isArray(hw.disk_hist) ? hw.disk_hist.filter((x) => typeof x === "number" && Number.isFinite(x)) : [];
+        if (dh.length > 0) {
+          const tail = dh.slice(-5);
+          sys.readMb = tail.reduce((a, b) => a + b, 0) / tail.length;
+        }
         const written = conv && typeof conv.disk_written_bytes === "number" ? conv.disk_written_bytes : undefined;
         if (written !== undefined) {
           const nowMs = Date.now();
