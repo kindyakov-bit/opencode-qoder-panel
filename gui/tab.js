@@ -231,10 +231,11 @@ function panel(view, props, data, i18n) {
                 [ui.text(s.name || s.id, { size: 11, color: "text-base", noWrap: true, truncate: true, help: s.path })])
               )]) : null,
              mcp.length ? ui.col({ gap: 2 }, [ui.text(t("sm.mcp"), { size: 11, weight: "semibold", color: "text-weak" }),
-              ...mcp.map((s) => ui.row({ gap: 8, align: "center", mb: 1 },
-                [ui.text(s.title || s.name || s.id, { size: 11, color: "text-base", noWrap: true, truncate: true }), ui.spacer({ grow: 1 }),
-                 ui.pill({ text: mcpStatusLabel(s.status && s.status.status, t), tone: mcpTone(s.status && s.status.status) })]
-              ))]) : null].filter(Boolean)
+               ...mcp.map((s) => ui.row({ gap: 8, align: "center", mb: 1 },
+                 [statusDot(mcpDotColor(s.status && s.status.status)),
+                  ui.text(s.title || s.name || s.id, { size: 11, color: "text-base", noWrap: true, truncate: true, grow: 1, minW: 0 }),
+                  ui.text(mcpStatusLabel(s.status && s.status.status, t), { size: 10, color: "text-faint" })]
+               ))]) : null].filter(Boolean)
           );
         }),
 
@@ -298,23 +299,34 @@ function bucketLabel(id, i18n) {
 }
 
 function pct(used, total) { return total > 0 ? Math.round((used / total) * 100) : 0; }
-function mcpTone(st) { if (st === "connected") return "success"; if (st === "pending" || st === "needs_auth") return "warning"; if (st === "failed") return "danger"; return undefined; }
+// MCP rows show a colored dot like the preview mock: green/red status, name,
+// faint status text at the right edge — instead of a filled pill.
+function mcpDotColor(st) {
+  if (st === "connected") return "#3fb68b";
+  if (st === "pending" || st === "needs_auth") return "#d29922";
+  if (st === "failed") return "#e5534b";
+  return "#6b6a63";
+}
+function statusDot(color) { return ui.box({ w: 7, h: 7, radius: 4, fill: color }); }
 function mcpStatusLabel(st, t) {
   const m = { connected: "sm.connected", pending: "sm.pending", disabled: "sm.disabled", failed: "sm.failed", needs_auth: "sm.needsAuth" };
   if (st && m[st]) return t(m[st]);
   return st || "?";
 }
 function subagentRow(t, s, data) {
-  let statusText, tone;
-  if (s.status === "waiting-permission") { statusText = t("sub.waiting"); tone = "warning"; }
-  else if (subActive(s)) { statusText = t("sub.running"); tone = "warning"; }
-  else if (s.outcome === "failed" || s.status === "error") { statusText = t("sub.failed"); tone = "danger"; }
-  else if (s.outcome === "interrupted") { statusText = t("sub.interrupted"); tone = "warning"; }
-  else if (s.outcome === "succeeded") { statusText = t("sub.succeeded"); tone = "success"; }
-  else { statusText = t("sub.idle"); tone = undefined; }
-  return ui.row({ gap: 8, align: "center", mb: 1 },
-    [ui.text(s.title || s.id, { size: 11, color: "text-base", noWrap: true, truncate: true }), ui.spacer({ grow: 1 }),
-     ui.pill({ text: statusText, tone, onPress: () => { data.actions.openSubagent(s); }, help: s.id })]
+  let statusText, dotColor;
+  if (s.status === "waiting-permission") { statusText = t("sub.waiting"); dotColor = "#d29922"; }
+  else if (subActive(s)) { statusText = t("sub.running"); dotColor = "#d29922"; }
+  else if (s.outcome === "failed" || s.status === "error") { statusText = t("sub.failed"); dotColor = "#e5534b"; }
+  else if (s.outcome === "interrupted") { statusText = t("sub.interrupted"); dotColor = "#d29922"; }
+  else if (s.outcome === "succeeded") { statusText = t("sub.succeeded"); dotColor = "#3fb68b"; }
+  else { statusText = t("sub.idle"); dotColor = "#6b6a63"; }
+  // Colored dot + faint status text at the right, like the preview mock;
+  // the whole row opens the subagent session.
+  return ui.row({ gap: 8, align: "center", mb: 1, cursor: "pointer", onPress: () => { data.actions.openSubagent(s); }, help: s.id },
+    [statusDot(dotColor),
+     ui.text(s.title || s.id, { size: 11, color: "text-base", noWrap: true, truncate: true, grow: 1, minW: 0 }),
+     ui.text(statusText, { size: 10, color: "text-faint" })]
   );
 }
 
