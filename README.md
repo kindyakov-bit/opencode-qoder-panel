@@ -121,9 +121,7 @@ falls back to English.
 
 ## Requirements
 
-- OpenCode Desktop (v2.x with GUI plugin support)
-- Node.js + npm — only if you build from source; a ready-to-use bundle is
-  committed in `dist/`
+- OpenCode Desktop 2.6.0+ (Psychoscript GUI plugin API). No Node.js build step — the plugin loads `gui/*.js` directly.
 
 ## Installation
 
@@ -133,42 +131,22 @@ falls back to English.
    git clone https://github.com/kindyakov-bit/opencode-qoder-panel.git
    ```
 
-2. (Optional) Rebuild the bundle — skip if you use the committed `dist/`:
-
-   ```sh
-   cd opencode-qoder-panel
-   npm install
-   npm run build
-   ```
-
-3. Register the plugin in your global OpenCode config
+2. Register the plugin in your global OpenCode config
    (`~/.config/opencode/opencode.json`, on Windows
-   `%USERPROFILE%\.config\opencode\opencode.json`) by adding a `file://` URL
-   of the folder to the `plugin` array:
+   `%USERPROFILE%\.config\opencode\opencode.json`) by adding the folder to the
+   `plugins` array:
 
    ```jsonc
    {
-     "plugin": [
+     "plugins": [
        "file:///absolute/path/to/opencode-qoder-panel"
      ]
    }
    ```
 
-4. To use the Artifacts section, also enable experimental artifacts:
-
-   ```jsonc
-   {
-     "experimental": { "artifacts": true }
-   }
-   ```
-
-5. Restart OpenCode Desktop (or run `opencode plugin list` to verify the
-   plugin is picked up), then open the panel with `/qoderpanel`, from the
-   command palette, or via side strip **+ → Overview**.
-
-On Windows the expected layout is typically
-`%USERPROFILE%\.config\opencode\local-plugins\opencode-qoder-panel`, but any
-permanent path works — only the `file://` URL in the config matters.
+3. Restart OpenCode Desktop (or use Settings › Extensions › Plugins › Reload),
+   then open the panel with `/qoderpanel`, from the command palette, or via
+   side strip **+ → Overview**. The tab is pinned and persists across sessions.
 
 ## Development
 

@@ -1,0 +1,23 @@
+#:schema ../plugin.schema.json
+id = "qoder-panel"
+name = "Qoder Panel"
+version = "0.6.0"
+contract = "1.15"
+description = "Qoder-style overview side panel for OpenCode Desktop"
+entry = "gui/init.js"
+capabilities = ["network", "server-write"]
+
+[[stores]]
+name = "openRouter"
+
+[[stores]]
+name = "zen"
+
+[[stores]]
+name = "usagePrefs"
+
+[[stores]]
+name = "dismissedSubs"
+
+[[stores]]
+name = "panelSections"
