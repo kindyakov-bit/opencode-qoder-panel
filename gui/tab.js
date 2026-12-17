@@ -208,14 +208,15 @@ function panel(view, props, data, i18n) {
           const finished = subs.filter((s) => !subActive(s) && !dismissed.includes(s.id));
           const shownFinished = data.showAllSubs ? finished : finished.slice(-3);
           const nodes = [
-            // "Clear finished" is a quiet outline button, like the preview mock.
-            finished.length > 0 ? ui.row({ justify: "end", mb: 2 },
-              [ui.button({ text: t("sub.clearDone"), size: "small", variant: "outline", onPress: () => { data.setters.clearFinishedSubs(); } })]) : null,
+            // Quiet text-style actions: the host may render even outlined buttons
+            // as filled, so the preview's quiet look is built from clickable rows.
+            finished.length > 0 ? ui.row({ justify: "end", mb: 2, cursor: "pointer", help: t("sub.clearDone"), onPress: () => { data.setters.clearFinishedSubs(); } },
+              [ui.text(t("sub.clearDone"), { size: 10, color: "text-weak" })]) : null,
             active.length === 0 && finished.length === 0 ? mutedLabel(t("sub.none")) : null,
             ...active.map((s) => subagentRow(t, s, data)),
             ...shownFinished.map((s) => subagentRow(t, s, data)),
-            // Plain text button, left-aligned, no border — toggles the finished list.
-            finished.length > 3 ? ui.button({ text: data.showAllSubs ? t("sub.less") : t("sub.more", { count: finished.length - 3 }), size: "small", variant: "ghost-muted", onPress: () => { data.setters.toggleShowAllSubs(); } }) : null
+            finished.length > 3 ? ui.row({ mb: 2, cursor: "pointer", help: data.showAllSubs ? t("sub.less") : t("sub.more", { count: finished.length - 3 }), onPress: () => { data.setters.toggleShowAllSubs(); } },
+              [ui.text(data.showAllSubs ? t("sub.less") : t("sub.more", { count: finished.length - 3 }), { size: 10, color: "text-weak" })]) : null
           ];
           return ui.col({ gap: 3 }, nodes.filter(Boolean));
         }),
