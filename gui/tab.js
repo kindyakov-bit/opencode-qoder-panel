@@ -206,16 +206,16 @@ function panel(view, props, data, i18n) {
           const dismissed = Array.isArray(data.dismissedSubs) ? data.dismissedSubs : [];
           const active = subs.filter((s) => subActive(s));
           const finished = subs.filter((s) => !subActive(s) && !dismissed.includes(s.id));
-          const shownFinished = finished.slice(-3);
-          const headBtns = [
-            finished.length > 0 ? ui.button({ text: t("sub.clearDone"), size: "small", onPress: () => { data.setters.clearFinishedSubs(); } }) : null,
-            finished.length > 3 ? ui.button({ text: t("sub.more", { count: finished.length - 3 }), size: "small", onPress: () => {} }) : null
-          ].filter(Boolean);
+          const shownFinished = data.showAllSubs ? finished : finished.slice(-3);
           const nodes = [
-            headBtns.length ? ui.row({ justify: "end", gap: 6, mb: 2 }, headBtns) : null,
+            // "Clear finished" is a quiet outline button, like the preview mock.
+            finished.length > 0 ? ui.row({ justify: "end", mb: 2 },
+              [ui.button({ text: t("sub.clearDone"), size: "small", variant: "outline", onPress: () => { data.setters.clearFinishedSubs(); } })]) : null,
             active.length === 0 && finished.length === 0 ? mutedLabel(t("sub.none")) : null,
             ...active.map((s) => subagentRow(t, s, data)),
-            ...shownFinished.map((s) => subagentRow(t, s, data))
+            ...shownFinished.map((s) => subagentRow(t, s, data)),
+            // Plain text button, left-aligned, no border — toggles the finished list.
+            finished.length > 3 ? ui.button({ text: data.showAllSubs ? t("sub.less") : t("sub.more", { count: finished.length - 3 }), size: "small", variant: "ghost-muted", onPress: () => { data.setters.toggleShowAllSubs(); } }) : null
           ];
           return ui.col({ gap: 3 }, nodes.filter(Boolean));
         }),

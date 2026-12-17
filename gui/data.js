@@ -526,6 +526,10 @@ function createData(ctx) {
   function providerSelected(id) { return selectedProviders().includes(id); }
   function providerLabel(id) { return PROVIDER_LABELS[id] || id; }
 
+  // Transient UI state: the "Show N more finished" toggle in the subagents list.
+  let showAllSubs = false;
+  function toggleShowAllSubs() { showAllSubs = !showAllSubs; fire(); }
+
   function collapsed(key) { return !!stSections.Get()[key]; }
   function toggleSection(key) {
     const cur = stSections.Get();
@@ -671,6 +675,7 @@ function createData(ctx) {
     selectedProviders, providerSelected, providerLabel,
     collapsed, toggleSection,
     get dismissedSubs() { return stDismissed.Get().ids; },
+    get showAllSubs() { return showAllSubs; },
     get files() { return files; },
     get artifacts() { return artifacts; },
     get artifactsDisabled() { return artifactsDisabled; },
@@ -694,7 +699,7 @@ function createData(ctx) {
     get zenError() { return zenError; },
     get zenAutoUsed() { return zenAutoUsed; },
     get zenKey() { return stZen.Get().key; },
-    setters: { toggleSection, toggleProvider, setOpenRouterKey, clearOpenRouterKey, setZenKey, clearZenKey, clearFinishedSubs },
+    setters: { toggleSection, toggleProvider, toggleShowAllSubs, setOpenRouterKey, clearOpenRouterKey, setZenKey, clearZenKey, clearFinishedSubs },
     actions: { compactNow, commitChanges, openSubagent, openFile, openArtifact, copyPath, openFolder },
     refresh: { status: refreshStatus, artifacts: refreshArtifacts, memory: refreshMemory, context: refreshContext, speed: refreshSpeed, basalt: pollBasaltLive, usage: refreshUsage, environment: refreshEnvironment, subagents: refreshSubagents, skillsMcp: refreshSkillsMcp, all: refreshAllFor, startPolling, stopPolling },
   };
