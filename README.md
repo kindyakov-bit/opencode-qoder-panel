@@ -29,9 +29,12 @@ to hunt for into one pinned tab in the side strip:
   two-column block under Context: CPU %, RAM % and disk read MB/s on the
   left; VRAM %, GPU % and disk write MB/s on the right. Memory is shown as
   percent only; loads carry mini-bars coloured green/yellow/red at the
-  70%/90% thresholds. The disk-read bar follows Windows disk active-time %
-  when available (so a saturated disk shows red even at low MB/s from many
-  small reads), falling back to the rate scaled to 1000 MB/s.
+  70%/90% thresholds. The disk-read bar follows the engine's disk busy %
+  (`hardware.disk_pct`, Task Manager-style active time — WMI idle time on
+  Windows, /proc/diskstats on Linux, because `% Disk Time` and psutil's disk
+  times are unreliable on NVMe) when published, so a saturated disk shows red
+  even at low MB/s from many small reads; it falls back to the rate scaled
+  to 600 MB/s.
 - **Limits** *(optional)* — toggle one or more providers to track at the top
   of the section (OpenRouter / OpenCode / Zen chips; selection persists, and
   every enabled provider is shown stacked in the same section):

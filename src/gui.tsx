@@ -3045,11 +3045,11 @@ export default Plugin.define({
             }
           } catch {}
         }
-        // Windows disk active time (% Disk Time, as in Task Manager):
-        // throughput alone understates stalls from many small random reads
-        // (50 MB/s can still mean a saturated disk), so surface the busy
-        // fraction as well. WMI formatted data works even where the PDH
-        // counters behind typeperf/Get-Counter are broken.
+        // Windows disk active time (Task Manager's "active time"): computed as
+        // 100 - PercentIdleTime because PercentDiskTime is unreliable on NVMe
+        // (often stuck at 0 while the disk is saturated). A cold WMI probe can
+        // exceed the 4s timeout, so on failure the last good sample keeps
+        // flowing for a grace period instead of dropping to the MB/s fallback.
         let diskPct = -1
         let diskQueue = -1
         if (process.platform === "win32") {
@@ -3067,21 +3067,29 @@ export default Plugin.define({
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    "(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Where-Object Name -eq '_Total' | Select-Object PercentDiskTime,CurrentDiskQueueLength | ConvertTo-Json -Compress)",
+                    "(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Where-Object Name -eq '_Total' | Select-Object PercentIdleTime,PercentDiskTime,CurrentDiskQueueLength | ConvertTo-Json -Compress)",
                   ],
                   { timeout: 4000, windowsHide: true },
                   (err, out) => resolve(err ? "" : out),
                 )
               })
               const j = JSON.parse(stdout) as {
+                PercentIdleTime?: unknown
                 PercentDiskTime?: unknown
                 CurrentDiskQueueLength?: unknown
               }
-              diskPct = typeof j.PercentDiskTime === "number" ? j.PercentDiskTime : -1
+              const idle = typeof j.PercentIdleTime === "number" ? j.PercentIdleTime : -1
+              if (idle >= 0 && idle <= 100) diskPct = Math.max(0, Math.min(100, 100 - idle))
+              else if (typeof j.PercentDiskTime === "number")
+                diskPct = Math.max(0, Math.min(100, j.PercentDiskTime))
               diskQueue =
                 typeof j.CurrentDiskQueueLength === "number" ? j.CurrentDiskQueueLength : -1
               if (diskPct >= 0) diskCache = { t: Date.now(), data: { diskPct, diskQueue } }
             } catch {}
+            if (diskPct < 0 && diskCache && Date.now() - diskCache.t < 15000) {
+              diskPct = diskCache.data.diskPct
+              diskQueue = diskCache.data.diskQueue
+            }
           }
         }
         return { ...result, diskPct, diskQueue }

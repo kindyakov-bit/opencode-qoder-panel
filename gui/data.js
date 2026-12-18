@@ -311,7 +311,11 @@ function createData(ctx) {
           prevWriteBytes = written;
           prevWriteTime = nowMs;
         }
-        if (typeof payload.diskPct === "number") sys.diskPct = payload.diskPct;
+        // Basalt's disk busy % (Task Manager-style active time, from the
+        // engine's telemetry: WMI idle time on Windows, /proc/diskstats on
+        // Linux) — honest where MB/s is not, e.g. ~50 MB/s of random reads
+        // can still be a fully saturated disk.
+        if (typeof hw.disk_pct === "number" && hw.disk_pct >= 0) sys.diskPct = Math.min(100, hw.disk_pct);
         // Only re-render when a value actually changed — the 1s poll must not
         // invalidate the panel memo on every tick.
         if (!sysEq(basaltSystem, sys)) { basaltSystem = sys; fire(); }
