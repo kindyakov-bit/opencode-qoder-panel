@@ -1,4 +1,3 @@
-#:schema ../plugin.schema.json
 id = "qoder-panel"
 name = "Qoder Panel"
 version = "0.6.0"

@@ -2,10 +2,10 @@
 // CommonJS. Exports panel(view, props, data, i18n) -> UiNode.
 
 const ui = require("@opencode/ui");
-const { fmtTokens, loadColor, subActive } = require("./data.js");
+const { fmtTokens, loadColor, subActive, KNOWN_USAGE_PROVIDERS } = require("./data.js");
 const EN_CATALOG = require("./en.js");
 
-const USAGE_PROVIDERS = ["openrouter", "opencode", "opencode-zen"];
+const USAGE_PROVIDERS = KNOWN_USAGE_PROVIDERS;
 
 function sectionHeading(t, key, data) {
   const coll = data.collapsed(key);
@@ -244,7 +244,7 @@ function panel(view, props, data, i18n) {
           const files = Array.isArray(data.files) ? data.files : [];
           if (files.length === 0) return mutedLabel(t("art.none"));
           const totals = files.reduce((acc, f) => ({ add: acc.add + (f.additions || 0), del: acc.del + (f.deletions || 0) }), { add: 0, del: 0 });
-          const shown = files.slice(0, 12);
+          const shown = data.showAllFiles ? files : files.slice(0, 12);
           return ui.col({ gap: 3 },
             [ui.text(t("art.edited", { count: files.length }), { size: 11, weight: "semibold", color: "text-weak", mb: 2 }),
              ...shown.map((f) => ui.row({ gap: 8, align: "center", mb: 1 },
@@ -252,8 +252,11 @@ function panel(view, props, data, i18n) {
                 ui.text("+" + (f.additions || 0), { size: 10, color: "#3fb68b", tabular: true, minW: 24, textAlign: "end" }),
                 ui.text("−" + (f.deletions || 0), { size: 10, color: "#e5534b", tabular: true, minW: 24, textAlign: "end" })])),
              ui.divider({ my: 4 }),
-             ui.text(t("art.edited", { count: files.length }) + "  ·  +" + totals.add + " / −" + totals.del, { size: 10, color: "text-weaker" }),
-             files.length > 12 ? ui.button({ text: t("art.more", { count: files.length - 12 }), size: "small", onPress: () => {} }) : null].filter(Boolean)
+             ui.row({ justify: "between", align: "center" },
+               [ui.text("+" + totals.add + " / −" + totals.del, { size: 10, color: "text-weaker" }),
+                ui.button({ text: t("commit.button"), size: "small", onPress: () => { void data.actions.promptCommit(sessionId); } })]),
+             files.length > 12 ? ui.row({ mb: 2, cursor: "pointer", help: data.showAllFiles ? t("art.less") : t("art.more", { count: files.length - 12 }), onPress: () => { data.setters.toggleShowAllFiles(); } },
+                [ui.text(data.showAllFiles ? t("art.less") : t("art.more", { count: files.length - 12 }), { size: 10, color: "text-weak" })]) : null].filter(Boolean)
            );
         }),
 
@@ -357,10 +360,13 @@ function inlineMd(part, t) {
   // grow:1 + minW:0 let the text shrink and wrap inside the bullet row
   // instead of overflowing the summary card horizontally.
   const base = { size: 11, color: "text-base", wrap: true, grow: 1, minW: 0 };
-  if (part.startsWith("**")) return ui.rich([{ text: part.slice(2, -2), bold: true }], { ...base, color: "text-strong" });
-  if (part.startsWith("`")) return ui.rich([{ text: part.slice(1, -1), mono: true }], base);
-  if (part.startsWith("*")) return ui.rich([{ text: part.slice(1, -1), italic: true }], base);
-  if (part.startsWith("[")) { const m = part.match(/^\[([^\]]+)\]/); return ui.text((m ? m[1] : part), { size: 11, color: "text-interactive", wrap: true, grow: 1, minW: 0 }); }
+  // Markers must be closed; an unclosed ** or ` falls through to plain text.
+  if (part.startsWith("**") && part.endsWith("**") && part.length > 4) return ui.rich([{ text: part.slice(2, -2), bold: true }], { ...base, color: "text-strong" });
+  if (part.startsWith("`") && part.endsWith("`") && part.length > 2) return ui.rich([{ text: part.slice(1, -1), mono: true }], base);
+  if (part.startsWith("*") && part.endsWith("*") && part.length > 2) return ui.rich([{ text: part.slice(1, -1), italic: true }], base);
+  // [text](url): the label renders as plain text — there is no press action
+  // behind it, so it must not look interactive.
+  if (part.startsWith("[")) { const m = part.match(/^\[([^\]]+)\]/); return ui.text((m ? m[1] : part), base); }
   return ui.text(part, base);
 }
 
@@ -369,10 +375,12 @@ function openrouterBlock(t, data) {
   const err = data.orError;
   const nodes = [];
   if (!data.orKey && !info && !data.orAutoUsed) { nodes.push(mutedLabel(t("or.noKey"))); return ui.col({ gap: 4 }, [nodes[0], orKeyButtons(t, data)].filter(Boolean)); }
-  if (err) { nodes.push(ui.text(err === "invalid" ? t("or.invalidKey") : t("or.networkError"), { size: 11, color: "#e5534b" })); return ui.col({ gap: 4 }, [nodes[0], orKeyButtons(t, data)].filter(Boolean)); }
+  if (err) { nodes.push(ui.text(err === "invalid" ? t("or.invalidKey") : err === "budget" ? t("or.budgetError") : t("or.networkError"), { size: 11, color: "#e5534b" })); return ui.col({ gap: 4 }, [nodes[0], orKeyButtons(t, data)].filter(Boolean)); }
   if (info) {
     const free = info.free_model_daily_requests;
-    const spentTotal = info.usage || 0;
+    // usage_daily is today's spend; info.usage is the all-time total and must
+    // not be shown under the "spent today" label.
+    const spentTotal = info.usage_daily || 0;
     if (free && !(info.usage_daily || 0)) {
       nodes.push(ui.text(t("or.freeToday", { used: free.used, limit: free.limit, percent: free.limit > 0 ? Math.round((free.used / free.limit) * 100) : 0 }), { size: 11, color: "text-base" }));
       nodes.push(ui.frame({ h: 6, radius: 3, fill: "surface-2", mb: 4, clip: true }, [ui.box({ h: 6, radius: 3, w: Math.min(100, Math.round((free.used / Math.max(1, free.limit)) * 100)) + "%", fill: loadColor(Math.min(100, Math.round((free.used / Math.max(1, free.limit)) * 100))) })]));
@@ -399,6 +407,15 @@ function orKeyButtons(t, data) {
   return nodes.length ? ui.col({ gap: 2 }, nodes) : null;
 }
 
+function goLimitRow(t, key, x) {
+  // x: { percent, limited, resetsAt } from the server's usage/limits payload;
+  // each limit gets a mini-bar and turns red when the server says "limited".
+  const p = x && typeof x.percent === "number" ? x.percent : null;
+  const limited = !!(x && x.limited);
+  return statRow(t(key),
+    ui.text(p === null ? "—" : p + "%", { size: 11, color: limited ? "#e5534b" : "text-base", tabular: true }),
+    () => (p === null ? 0 : p));
+}
 function goBlock(t, data) {
   const go = data.goInfo;
   const nodes = [];
@@ -412,14 +429,17 @@ function goBlock(t, data) {
   }
   if (go) {
     const g = go.go || {};
-    nodes.push(statRow(t("usage.goRolling"), ui.text((g.rolling && g.rolling.percent !== undefined ? g.rolling.percent : "—") + "%", { size: 11, color: "text-base" })));
-    nodes.push(statRow(t("usage.goWeekly"), ui.text((g.weekly && g.weekly.percent !== undefined ? g.weekly.percent : "—") + "%", { size: 11, color: "text-base" })));
-    nodes.push(statRow(t("usage.goMonthly"), ui.text((g.monthly && g.monthly.percent !== undefined ? g.monthly.percent : "—") + "%", { size: 11, color: "text-base" })));
+    const ws = go.workspace || {};
+    nodes.push(goLimitRow(t, "usage.goRolling", g.rolling));
+    nodes.push(goLimitRow(t, "usage.goWeekly", g.weekly));
+    nodes.push(goLimitRow(t, "usage.goMonthly", g.monthly));
     if (g.rolling && g.rolling.resetsAt) nodes.push(mutedLabel(t("usage.resets", { time: fmtWhen(g.rolling.resetsAt) })));
     if (go.budgets && go.budgets.length) {
       nodes.push(ui.text(t("usage.budget"), { size: 11, weight: "semibold", color: "text-weak", mt: 6 }));
       nodes.push(...go.budgets.map((b) => ui.text(b.spent + " / " + b.limit + " · " + fmtWhen(b.resetsAt), { size: 11, color: "text-base" })));
     }
+    if (ws.usageURL) nodes.push(ui.row({ mb: 2, cursor: "pointer", help: ws.usageURL, onPress: () => { data.actions.openExternal(ws.usageURL); } },
+      [ui.text(t("usage.console"), { size: 10, color: "text-weak" })]));
   } else {
     nodes.push(mutedLabel(t("usage.noGo")));
   }
@@ -431,7 +451,7 @@ function zenBlock(t, data) {
   const err = data.zenError;
   const nodes = [];
   if (!data.zenKey && !info && !data.zenAutoUsed) { nodes.push(mutedLabel(t("zen.noKey"))); return ui.col({ gap: 4 }, nodes); }
-  if (err) { nodes.push(ui.text(err === "invalid" ? t("or.invalidKey") : t("usage.networkError"), { size: 11, color: "#e5534b" })); return ui.col({ gap: 4 }, nodes); }
+  if (err) { nodes.push(ui.text(err === "invalid" ? t("usage.invalidKey") : t("usage.networkError"), { size: 11, color: "#e5534b" })); return ui.col({ gap: 4 }, nodes); }
   if (info) { nodes.push(ui.text(t("zen.todayRequests", { count: info.requests }), { size: 11, color: "text-base" })); nodes.push(ui.text("$" + info.cost.toFixed(2), { size: 11, color: "text-base" })); }
   return ui.col({ gap: 4 }, nodes);
 }

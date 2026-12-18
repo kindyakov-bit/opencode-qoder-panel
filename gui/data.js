@@ -8,6 +8,23 @@
 
 const KNOWN_USAGE_PROVIDERS = ["openrouter", "opencode", "opencode-zen"];
 const PROVIDER_LABELS = { openrouter: "OpenRouter", opencode: "OpenCode", "opencode-zen": "Zen" };
+const EN_CATALOG = require("./en.js");
+
+// Host i18n with the offline catalog fallback (same rules as tab.js's t()).
+function tr(I18n, key, args) {
+  try {
+    if (I18n && typeof I18n.T === "function") {
+      const r = I18n.T(key, args);
+      if (r !== key && r.length > 0) return r;
+    }
+  } catch { /* fall back to the catalog */ }
+  let v = EN_CATALOG[key];
+  if (v === undefined) return key;
+  if (args) {
+    for (const [ak, av] of Object.entries(args)) v = v.replace(new RegExp("{{" + ak + "}}", "g"), String(av));
+  }
+  return v;
+}
 
 function fmtTokens(n) {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
@@ -17,7 +34,12 @@ function fmtTokens(n) {
 }
 function loadColor(p) { return p >= 90 ? "#e5534b" : p >= 70 ? "#d29922" : "#3fb68b"; }
 function num(v) { return typeof v === "number" && Number.isFinite(v) ? v : 0; }
-function pct(used, total) { return total > 0 ? Math.round((used / total) * 100) : 0; }
+function sysEq(a, b) {
+  if (!a || !b) return a === b;
+  return a.cpu === b.cpu && a.ramUsed === b.ramUsed && a.ramTotal === b.ramTotal && a.gpuUtil === b.gpuUtil
+    && a.vramUsed === b.vramUsed && a.vramTotal === b.vramTotal && a.temp === b.temp && a.power === b.power
+    && a.readMb === b.readMb && a.writeMb === b.writeMb && a.diskPct === b.diskPct;
+}
 
 // A subagent session counts as active while a turn runs or it waits for input.
 // Host sessions carry busy + status ("idle"|"busy"|"waiting-permission"|
@@ -44,6 +66,8 @@ function enc(id) { return encodeURIComponent(id); }
 
 function createData(ctx) {
   const signal = ctx.CreateSignal();
+  const I18n = ctx.GetService("I18n");
+  const t = (k, a) => tr(I18n, k, a);
   const Store = ctx.GetService("Store");
   const Server = ctx.GetService("Server");
   const Http = ctx.GetService("Http");
@@ -87,11 +111,14 @@ function createData(ctx) {
 
   let localBaseCache = null;
   let basaltPolling = false;
+  let basaltFailStreak = 0;
+  let basaltPausedUntil = 0;
   let prevWriteBytes = undefined;
   let prevWriteTime = 0;
   let prevProm = null;
   let localLastFetch = 0;
   const timers = [];
+  const credCache = new Map();
 
   function fire() { signal.Fire(); }
   function sessionOf(sessionId) { return Sessions.Get(sessionId); }
@@ -165,15 +192,22 @@ function createData(ctx) {
   // GET /api/experimental/session/:id/context/usage -> { data: SessionContextUsage.Info }
   async function refreshContext(sessionId) {
     const data = await getJson("/api/experimental/session/" + enc(sessionId) + "/context/usage");
-    context = data || null;
+    // A transient failure (null) keeps the last known context instead of
+    // blanking the section until the next poll.
+    if (data === null) return;
+    context = data;
     fire();
   }
 
   async function refreshSpeed(sessionId) {
     const data = await getJson(messagesPath(sessionId, "type=assistant&order=desc&limit=20"));
+    // Only steps of the currently routed model count, so speeds do not linger
+    // from a previous model after a switch.
+    const cm = context && context.window && context.window.model ? (context.window.model.providerID || "") + "/" + (context.window.model.id || "") : null;
     let pt = 0, ptt = 0, gt = 0, gtt = 0, ttftSum = 0, crs = 0, cd = 0, rs = 0, sd = 0, steps = 0;
     for (const m of asArray(data)) {
       if (m.type !== "assistant") continue;
+      if (cm && m.model && ((m.model.providerID || "") + "/" + (m.model.id || "")) !== cm) continue;
       if (!m.time || !m.time.completed || !m.time.firstToken || !m.tokens) continue;
       const ttft = (m.time.firstToken - m.time.created) / 1000;
       const gdur = (m.time.completed - m.time.firstToken) / 1000;
@@ -190,7 +224,7 @@ function createData(ctx) {
       steps++;
       if (steps >= 5) break;
     }
-    if (steps === 0 || ptt <= 0 || gtt <= 0) return;
+    if (steps === 0 || ptt <= 0 || gtt <= 0) { if (speed) { speed = null; fire(); } return; }
     speed = {
       prefill: pt / ptt, gen: gt / gtt, ttft: ttftSum / steps,
       cacheHit: cd > 0 ? (crs / cd) * 100 : -1,
@@ -202,7 +236,7 @@ function createData(ctx) {
 
   // GET /api/provider -> { location, data: Provider.Info[] }; settings.baseURL from opencode.json.
   async function resolveLocalBase(providerId) {
-    if (localBaseCache && localBaseCache.provider === providerId) return localBaseCache.url;
+    if (localBaseCache && localBaseCache.provider === providerId && Date.now() - localBaseCache.t < 60000) return localBaseCache.url;
     const providers = await getJson("/api/provider");
     const p = asArray(providers).find((x) => x && x.id === providerId);
     const base = p && p.settings ? p.settings.baseURL : undefined;
@@ -210,7 +244,7 @@ function createData(ctx) {
       try {
         const u = new URL(base);
         if (["127.0.0.1", "localhost", "::1"].includes(u.hostname)) {
-          localBaseCache = { provider: providerId, url: base };
+          localBaseCache = { provider: providerId, url: base, t: Date.now() };
           return base;
         }
       } catch { /* not a URL */ }
@@ -224,7 +258,7 @@ function createData(ctx) {
   }
 
   async function pollBasaltLive() {
-    if (basaltPolling) return;
+    if (basaltPolling || Date.now() < basaltPausedUntil) return;
     const model = context && context.window ? context.window.model : null;
     if (!model || !model.providerID) {
       if (basaltLive) { basaltLive = undefined; fire(); }
@@ -241,6 +275,7 @@ function createData(ctx) {
     try {
       const res = await Http.FetchAsync({ url: metricsUrl(base) });
       if (!res.ok) throw new Error("metrics " + res.status);
+      basaltFailStreak = 0;
       let payload = null;
       try { payload = res.json || JSON.parse(res.text || ""); } catch { payload = null; }
       if (!payload) payload = { kind: "prometheus", text: res.text || "" };
@@ -277,8 +312,9 @@ function createData(ctx) {
           prevWriteTime = nowMs;
         }
         if (typeof payload.diskPct === "number") sys.diskPct = payload.diskPct;
-        basaltSystem = sys;
-        fire();
+        // Only re-render when a value actually changed — the 1s poll must not
+        // invalidate the panel memo on every tick.
+        if (!sysEq(basaltSystem, sys)) { basaltSystem = sys; fire(); }
       } else if (basaltSystem) { basaltSystem = undefined; fire(); }
 
       // Basalt JSON: { live: { state, phase, tok_s, prefill_tok_s_mean, generated, elapsed_s, … } }
@@ -333,17 +369,23 @@ function createData(ctx) {
       if (next) { basaltLive = next; fire(); }
       else if (basaltLive) { basaltLive = undefined; fire(); }
     } catch {
-      if (basaltLive) { basaltLive = undefined; fire(); }
-      if (basaltSystem) { basaltSystem = undefined; fire(); }
+      // After repeated failures back off for 30s instead of hitting a dead
+      // /metrics endpoint every second.
+      basaltFailStreak++;
+      if (basaltFailStreak >= 5) { basaltPausedUntil = Date.now() + 30000; basaltFailStreak = 0; }
+      if (basaltLive || basaltSystem) { basaltLive = undefined; basaltSystem = undefined; fire(); }
     } finally { basaltPolling = false; }
   }
 
   // GET /api/credential -> { data: Credential.Entry[] }; Key values carry { type: "key", key }.
   async function findCredentialKey(integrationId) {
+    const cached = credCache.get(integrationId);
+    if (cached && Date.now() - cached.t < 60000) return cached.key;
     const creds = await getJson("/api/credential");
     const hit = asArray(creds).find((c) => c && c.integrationID === integrationId && c.active);
-    if (hit && hit.value && hit.value.type === "key" && typeof hit.value.key === "string") return hit.value.key.trim();
-    return "";
+    const key = hit && hit.value && hit.value.type === "key" && typeof hit.value.key === "string" ? hit.value.key.trim() : "";
+    credCache.set(integrationId, { key, t: Date.now() });
+    return key;
   }
 
   async function refreshOpenRouter(force) {
@@ -362,6 +404,7 @@ function createData(ctx) {
     try {
       const res = await Http.FetchAsync({ url: "https://openrouter.ai/api/v1/key", headers: { Authorization: "Bearer " + key } });
       if (res.status === 401) { orError = "invalid"; fire(); return; }
+      if (res.status === 403) { orError = "budget"; fire(); return; }
       if (!res.ok) throw new Error("HTTP " + res.status);
       const body = res.json || {};
       orInfo = body.data || null;
@@ -383,9 +426,10 @@ function createData(ctx) {
     if (!force && Date.now() - localLastFetch < 55000) return;
     localLastFetch = Date.now();
     const dayStart = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
-    let count = 0;
+    let count = 0, failed = false;
     try {
       const body = await getRaw("/api/session?limit=200");
+      if (body === null) failed = true; // transient failure — keep the previous count
       const sessions = asArray(body && body.data);
       const candidates = sessions
         .filter((s) => ((s.time && s.time.updated) || 0) >= dayStart)
@@ -395,8 +439,7 @@ function createData(ctx) {
         const seen = new Set();
         let cursor = undefined;
         for (let page = 0; page < 8; page++) {
-          const parts = ["type=assistant", "limit=200"];
-          if (page === 0) parts.push("order=desc");
+          const parts = ["type=assistant", "limit=200", "order=desc"];
           if (cursor) parts.push("cursor=" + encodeURIComponent(cursor));
           const resp = await getRaw(messagesPath(s.id, parts.join("&")));
           const data = asArray(resp && resp.data);
@@ -412,9 +455,9 @@ function createData(ctx) {
           if (!cursor) break;
         }
       }
-    } catch { /* keep previous count on failure */ }
-    localToday = count;
-    localFailed = false;
+    } catch { failed = true; }
+    localFailed = failed;
+    if (!failed) localToday = count;
     fire();
   }
 
@@ -533,9 +576,11 @@ function createData(ctx) {
   function providerSelected(id) { return selectedProviders().includes(id); }
   function providerLabel(id) { return PROVIDER_LABELS[id] || id; }
 
-  // Transient UI state: the "Show N more finished" toggle in the subagents list.
+  // Transient UI state: the "Show N more" toggles in the subagents and files lists.
   let showAllSubs = false;
+  let showAllFiles = false;
   function toggleShowAllSubs() { showAllSubs = !showAllSubs; fire(); }
+  function toggleShowAllFiles() { showAllFiles = !showAllFiles; fire(); }
 
   function collapsed(key) { return !!stSections.Get()[key]; }
   function toggleSection(key) {
@@ -552,7 +597,7 @@ function createData(ctx) {
   }
 
   async function setOpenRouterKey() {
-    const key = await Dialog.PromptAsync({ title: "OpenRouter API key", placeholder: "sk-or-v1-…", initial: stOpenRouter.Get().key, secret: true, confirmLabel: "Set key" });
+    const key = await Dialog.PromptAsync({ title: t("or.keyTitle"), placeholder: t("or.keyPlaceholder"), initial: stOpenRouter.Get().key, secret: true, confirmLabel: t("or.setKey") });
     if (key === undefined || key === null) return;
     stOpenRouter.Set({ key: key.trim() });
     orLastFetch = 0;
@@ -565,7 +610,7 @@ function createData(ctx) {
   }
 
   async function setZenKey() {
-    const key = await Dialog.PromptAsync({ title: "OpenCode Zen Console key", placeholder: "oc_sk_…", initial: stZen.Get().key, secret: true, confirmLabel: "Set key" });
+    const key = await Dialog.PromptAsync({ title: t("zen.keyTitle"), placeholder: t("zen.keyPlaceholder"), initial: stZen.Get().key, secret: true, confirmLabel: t("or.setKey") });
     if (key === undefined || key === null) return;
     stZen.Set({ key: key.trim() });
     zenLastFetch = 0;
@@ -585,17 +630,26 @@ function createData(ctx) {
       if (!res.ok) throw new Error("compact " + res.status);
       for (const delay of [1500, 4000]) { await new Promise((r) => setTimeout(r, delay)); await refreshMemory(sessionId); await refreshContext(sessionId); }
     } catch {
-      Toast.Show({ title: "Compaction could not be started", variant: "error" });
+      Toast.Show({ title: t("context.compactFailed"), variant: "error" });
     }
   }
 
   // POST /api/session/:id/shell { command } — runs in the session's working directory.
+  async function promptCommit(sessionId) {
+    if (files.length === 0) return;
+    const message = await Dialog.PromptAsync({ title: t("commit.title"), placeholder: t("commit.placeholder"), confirmLabel: t("commit.button") });
+    if (message === undefined || message === null) return;
+    await commitChanges(sessionId, message);
+  }
   async function commitChanges(sessionId, message) {
-    const msg = String(message || "").replace(/\s+/g, " ").trim();
+    // % $ ` survive double quotes in cmd/PowerShell and would alter the shell
+    // command — strip them BEFORE the confirmation dialog so what the user
+    // approves is exactly what runs.
+    const msg = String(message || "").replace(/\s+/g, " ").trim().replace(/[%$`]/g, "");
     if (!msg || files.length === 0) return;
-    const ok = await Dialog.ConfirmAsync({ title: "Commit changes", body: files.length + " changed files will be committed\n\n" + msg, confirmLabel: "Commit" });
+    const ok = await Dialog.ConfirmAsync({ title: t("commit.title"), body: t("commit.description", { count: files.length }) + "\n\n" + msg, confirmLabel: t("commit.button") });
     if (!ok) return;
-    const toast = Toast.Show({ title: "Committing…", variant: "loading", persistent: true });
+    const toast = Toast.Show({ title: t("commit.running"), variant: "loading", persistent: true });
     const isWin = App.Platform === "windows";
     const cmd = isWin
       ? 'git add -A && git commit -m "' + msg.replace(/"/g, "'") + '"'
@@ -611,8 +665,8 @@ function createData(ctx) {
       }
     } catch { /* verified by the tree below */ }
     toast.Dismiss();
-    if (files.length === 0) { Toast.Show({ title: "Committed", variant: "success" }); }
-    else { Toast.Show({ title: "Commit may have failed", description: "Changes are still in the tree — check the shell entry in Subagents", variant: "error" }); }
+    if (files.length === 0) { Toast.Show({ title: t("commit.done"), variant: "success" }); }
+    else { Toast.Show({ title: t("commit.failed"), description: t("commit.failedDesc"), variant: "error" }); }
   }
 
   function openSubagent(info) {
@@ -624,12 +678,15 @@ function createData(ctx) {
   async function openArtifact(artifact) {
     try { System.OpenExternal(artifact.url); } catch { System.CopyText(artifact.url); }
   }
-  function copyPath(directory) { System.CopyText(directory); Toast.Show({ title: "Path copied", variant: "success" }); }
+  function openExternal(url) {
+    try { System.OpenExternal(url); } catch { System.CopyText(url); }
+  }
+  function copyPath(directory) { System.CopyText(directory); Toast.Show({ title: t("env.copied"), variant: "success" }); }
   function openFolder(sessionId) {
     const session = sessionOf(sessionId);
     const dir = (session && session.directory) || currentDirectory;
     if (!dir) { copyPath(dir); return; }
-    try { System.Reveal(dir); } catch { copyPath(dir); }
+    try { System.Reveal(dir); } catch { System.CopyText(dir); Toast.Show({ title: t("env.folderFallback"), variant: "success" }); }
   }
 
   function clearFinishedSubs() {
@@ -683,6 +740,7 @@ function createData(ctx) {
     collapsed, toggleSection,
     get dismissedSubs() { return stDismissed.Get().ids; },
     get showAllSubs() { return showAllSubs; },
+    get showAllFiles() { return showAllFiles; },
     get files() { return files; },
     get artifacts() { return artifacts; },
     get artifactsDisabled() { return artifactsDisabled; },
@@ -706,8 +764,8 @@ function createData(ctx) {
     get zenError() { return zenError; },
     get zenAutoUsed() { return zenAutoUsed; },
     get zenKey() { return stZen.Get().key; },
-    setters: { toggleSection, toggleProvider, toggleShowAllSubs, setOpenRouterKey, clearOpenRouterKey, setZenKey, clearZenKey, clearFinishedSubs },
-    actions: { compactNow, commitChanges, openSubagent, openFile, openArtifact, copyPath, openFolder },
+    setters: { toggleSection, toggleProvider, toggleShowAllSubs, toggleShowAllFiles, setOpenRouterKey, clearOpenRouterKey, setZenKey, clearZenKey, clearFinishedSubs },
+    actions: { compactNow, commitChanges, promptCommit, openSubagent, openFile, openArtifact, openExternal, copyPath, openFolder },
     refresh: { status: refreshStatus, artifacts: refreshArtifacts, memory: refreshMemory, context: refreshContext, speed: refreshSpeed, basalt: pollBasaltLive, usage: refreshUsage, environment: refreshEnvironment, subagents: refreshSubagents, skillsMcp: refreshSkillsMcp, all: refreshAllFor, startPolling, stopPolling },
   };
 }

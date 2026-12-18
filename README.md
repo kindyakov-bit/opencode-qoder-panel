@@ -150,17 +150,26 @@ falls back to English.
 
 ## Development
 
+The shipped plugin is plain CommonJS in [`gui/`](gui) — no build step. Edit the
+files and check syntax before pushing:
+
 ```sh
-npm install
-npm run build        # vite → dist/gui-experimental.cjs
-npm run dev          # watch mode
-npx tsc --noEmit     # typecheck
+node --check gui/*.js
 ```
 
-Rebuilding while OpenCode Desktop is running reloads the GUI plugin in
-existing windows — no app restart needed.
+- `gui/init.js` — entry point: command and panel registration, polling wiring.
+- `gui/tab.js` — all layout and rendering.
+- `gui/data.js` — data layer: OpenCode server API, Basalt-style `/metrics`, usage providers.
+- `gui/en.js` — offline fallback catalog; keep it in sync with `locales/en.json`.
 
-The whole panel lives in [`src/gui.tsx`](src/gui.tsx).
+`locales/*.json` (en/ru/zh) are loaded by the host from the plugin root — all
+four catalogs must carry the same keys and the same `{{placeholders}}`. After
+editing plugin code, fully quit OpenCode Desktop from the system tray and start
+it again: closing the window alone keeps the old UI.
+
+[`src/gui.tsx`](src/gui.tsx) is the original Solid/TSX design reference and is
+not shipped; the vite/solid devDependencies exist only so that reference still
+typechecks (`npx tsc --noEmit`).
 
 ## License
 
