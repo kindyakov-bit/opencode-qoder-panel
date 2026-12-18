@@ -33,11 +33,17 @@ function section(t, key, data, build) {
   return ui.col({ gap: 0 }, [sectionHeading(t, key, data), body].filter((n) => n !== null && n !== false && n !== undefined));
 }
 function mutedLabel(text) { return ui.text(text, { size: 10, color: "text-weaker" }); }
-function fmtWhen(v) {
+function fmtWhen(v, offsetMin) {
   try {
     const d = new Date(v);
     if (isNaN(d.getTime())) return String(v === null || v === undefined ? "" : v);
     const p = (n) => (n < 10 ? "0" + n : String(n));
+    // The sandbox Date is UTC-based; with the probed local offset, shift the
+    // epoch and read UTC fields — that yields the local wall time anywhere.
+    if (typeof offsetMin === "number") {
+      const s = new Date(d.getTime() + offsetMin * 60000);
+      return p(s.getUTCDate()) + "." + p(s.getUTCMonth() + 1) + "." + s.getUTCFullYear() + " " + p(s.getUTCHours()) + ":" + p(s.getUTCMinutes());
+    }
     return p(d.getDate()) + "." + p(d.getMonth() + 1) + "." + d.getFullYear() + " " + p(d.getHours()) + ":" + p(d.getMinutes());
   } catch (e) { return String(v === null || v === undefined ? "" : v); }
 }
@@ -93,7 +99,7 @@ function panel(view, props, data, i18n) {
           else if (!mem || !mem.completed) nodes.push(mutedLabel(t("mem.none")));
           else {
             const c = mem.completed;
-            const when = c.time && c.time.created ? fmtWhen(c.time.created) : "";
+            const when = c.time && c.time.created ? fmtWhen(c.time.created, data.localTzOffsetMin) : "";
             const how = c.reason === "manual" ? t("mem.manual") : t("mem.auto");
             nodes.push(ui.frame({ border: "border-weak", radius: 10, fill: "surface-2", pad: 10, maxH: 180, scrollY: true, help: t("mem.updated", { time: when }) + " · " + how }, [renderSummary(c.summary || "", t)]));
           }
@@ -433,10 +439,10 @@ function goBlock(t, data) {
     nodes.push(goLimitRow(t, "usage.goRolling", g.rolling));
     nodes.push(goLimitRow(t, "usage.goWeekly", g.weekly));
     nodes.push(goLimitRow(t, "usage.goMonthly", g.monthly));
-    if (g.rolling && g.rolling.resetsAt) nodes.push(mutedLabel(t("usage.resets", { time: fmtWhen(g.rolling.resetsAt) })));
+    if (g.rolling && g.rolling.resetsAt) nodes.push(mutedLabel(t("usage.resets", { time: fmtWhen(g.rolling.resetsAt, data.localTzOffsetMin) })));
     if (go.budgets && go.budgets.length) {
       nodes.push(ui.text(t("usage.budget"), { size: 11, weight: "semibold", color: "text-weak", mt: 6 }));
-      nodes.push(...go.budgets.map((b) => ui.text(b.spent + " / " + b.limit + " · " + fmtWhen(b.resetsAt), { size: 11, color: "text-base" })));
+      nodes.push(...go.budgets.map((b) => ui.text(b.spent + " / " + b.limit + " · " + fmtWhen(b.resetsAt, data.localTzOffsetMin), { size: 11, color: "text-base" })));
     }
     if (ws.usageURL) nodes.push(ui.row({ mb: 2, cursor: "pointer", help: ws.usageURL, onPress: () => { data.actions.openExternal(ws.usageURL); } },
       [ui.text(t("usage.console"), { size: 10, color: "text-weak" })]));

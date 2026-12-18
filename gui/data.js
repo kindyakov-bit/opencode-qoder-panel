@@ -123,6 +123,9 @@ function createData(ctx) {
   let zenInfo = null, zenError = undefined, zenAutoUsed = false, zenLastFetch = 0;
 
   let localBaseCache = null;
+  let tzOffsetMin = null;      // local UTC offset in minutes, from the one-shot probe below
+  let tzLastTry = 0;
+  let tzProbing = false;
   let basaltPolling = false;
   let basaltFailStreak = 0;
   let basaltPausedUntil = 0;
@@ -433,8 +436,65 @@ function createData(ctx) {
     } catch { orError = "network"; fire(); }
   }
 
+  // The plugin sandbox's Date runs in UTC (local getters return UTC), so the
+  // rolling-limit reset read 16:37 where the provider meant 19:37 local.
+  // Probe the machine's own UTC offset once and let tab.js shift epochs by it:
+  // first through the local server's standalone shell endpoint (the actual
+  // machine's timezone — IP geolocation lies whenever a VPN is on), ipapi as
+  // a fallback. A runtime that already reports a real local offset needs no
+  // probe and keeps the legacy formatting.
+  function parseUtcOffset(s) {
+    if (typeof s !== "string") return null;
+    const m = s.match(/^([+-])(\d{2}):?(\d{2})$/);
+    if (!m) return null;
+    return (parseInt(m[2], 10) * 60 + parseInt(m[3], 10)) * (m[1] === "-" ? -1 : 1);
+  }
+  async function probeOffsetViaShell() {
+    const isWin = App.Platform === "windows";
+    const command = isWin
+      ? 'powershell.exe -NoProfile -Command "[int][TimeZoneInfo]::Local.GetUtcOffset((Get-Date)).TotalMinutes"'
+      : "date +%z";
+    const started = await Server.RequestAsync("POST", "/api/shell", { command, timeout: 15000 });
+    const id = started && started.json && started.json.data ? started.json.data.id : undefined;
+    if (!id) return null;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const out = await getRaw("/api/shell/" + enc(id) + "/output");
+      const text = out && out.data && typeof out.data.output === "string" ? out.data.output.trim() : "";
+      if (!text) continue;
+      if (isWin) {
+        if (!/^-?\d+$/.test(text)) continue;
+        const v = parseInt(text, 10);
+        return v >= -840 && v <= 840 ? v : null;
+      }
+      const off = parseUtcOffset(text);
+      if (off !== null) return off;
+    }
+    return null;
+  }
+  async function probeOffsetViaIp() {
+    const res = await Http.FetchAsync({ url: "https://ipapi.co/json/" });
+    return res && res.json ? parseUtcOffset(res.json.utc_offset) : null;
+  }
+  function ensureTzProbe() {
+    if (tzProbing || tzOffsetMin !== null) return;
+    if (new Date().getTimezoneOffset() !== 0) return;   // runtime already local: nothing to fix
+    if (Date.now() - tzLastTry < 3600000) return;
+    tzLastTry = Date.now();
+    tzProbing = true;
+    (async () => {
+      try {
+        let off = await probeOffsetViaShell();
+        if (off === null) off = await probeOffsetViaIp();
+        if (off !== null) { tzOffsetMin = off; fire(); }
+      } catch { /* keep the legacy formatting */ }
+      finally { tzProbing = false; }
+    })();
+  }
+
   // GET /api/experimental/usage/limits -> { location, data: UsageLimits.Info | null }
   async function refreshGo(directory) {
+    ensureTzProbe();
     const data = await getJson(withQS("/api/experimental/usage/limits", locationQS(directory)));
     goInfo = data || null;
     fire();
@@ -725,6 +785,7 @@ function createData(ctx) {
   }
 
   async function refreshAllFor(sessionId) {
+    ensureTzProbe();
     const session = sessionOf(sessionId);
     if (!session) return;
     const directory = session.directory;
@@ -769,6 +830,7 @@ function createData(ctx) {
     get speed() { return speed; },
     get basaltLive() { return basaltLive; },
     get basaltSystem() { return basaltSystem; },
+    get localTzOffsetMin() { return tzOffsetMin; },
     get subagents() { return subagents; },
     get skills() { return skills; },
     get mcp() { return mcp; },
