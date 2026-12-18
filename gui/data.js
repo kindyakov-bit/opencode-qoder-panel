@@ -33,12 +33,25 @@ function fmtTokens(n) {
   return Math.round(n).toString();
 }
 function loadColor(p) { return p >= 90 ? "#e5534b" : p >= 70 ? "#d29922" : "#3fb68b"; }
+// The disk bar's pain scale. A fully busy disk with sub-millisecond requests stays
+// responsive (that is amber, not red); what makes the whole system feel dead is the
+// average request latency climbing into tens of milliseconds. Latency drives red;
+// busy % is a floor that tops out just under it.
+function diskPain(busy, latMs) {
+  let lat = 0;
+  if (typeof latMs === "number" && latMs >= 0) {
+    lat = latMs <= 1 ? latMs * 10                    // 0-1 ms    -> 0-10
+      : latMs <= 10 ? 10 + (latMs - 1) * (60 / 9)    // 1-10 ms   -> 10-70
+      : 70 + (latMs - 10) * 1.5;                     // 10-30 ms  -> 70-100, red from ~23 ms
+  }
+  return Math.min(100, Math.max(lat, (typeof busy === "number" && busy >= 0 ? busy : 0) * 0.89));
+}
 function num(v) { return typeof v === "number" && Number.isFinite(v) ? v : 0; }
 function sysEq(a, b) {
   if (!a || !b) return a === b;
   return a.cpu === b.cpu && a.ramUsed === b.ramUsed && a.ramTotal === b.ramTotal && a.gpuUtil === b.gpuUtil
     && a.vramUsed === b.vramUsed && a.vramTotal === b.vramTotal && a.temp === b.temp && a.power === b.power
-    && a.readMb === b.readMb && a.writeMb === b.writeMb && a.diskPct === b.diskPct;
+    && a.readMb === b.readMb && a.writeMb === b.writeMb && a.diskPct === b.diskPct && a.diskLatMs === b.diskLatMs;
 }
 
 // A subagent session counts as active while a turn runs or it waits for input.
@@ -289,7 +302,7 @@ function createData(ctx) {
           gpuUtil: num(gpu.util),
           vramUsed: num(gpu.mem_used), vramTotal: num(gpu.mem_total),
           temp: num(gpu.temp), power: num(gpu.power),
-          readMb: num(hw.disk_read_mb), writeMb: 0, diskPct: -1,
+          readMb: num(hw.disk_read_mb), writeMb: 0, diskPct: -1, diskLatMs: -1,
         };
         // disk_hist: ~60 samples of read MB/s (≈1/s). Smooth the tail so the bar
         // reflects sustained expert-streaming load instead of flickering spikes.
@@ -311,11 +324,14 @@ function createData(ctx) {
           prevWriteBytes = written;
           prevWriteTime = nowMs;
         }
-        // Basalt's disk busy % (Task Manager-style active time, from the
-        // engine's telemetry: WMI idle time on Windows, /proc/diskstats on
-        // Linux) — honest where MB/s is not, e.g. ~50 MB/s of random reads
-        // can still be a fully saturated disk.
+        // Basalt's disk busy % and average request latency (the engine cooks
+        // them from raw WMI counters on Windows, /proc/diskstats on Linux —
+        // the cooked % Disk Time and Avg. Disk sec/Transfer are broken on
+        // NVMe). Latency is the honest pain signal: ~50 MB/s of stalled
+        // random IO can mean 30ms+ per request and a system that hangs on
+        // every click, while a busy-but-healthy disk stays under a few ms.
         if (typeof hw.disk_pct === "number" && hw.disk_pct >= 0) sys.diskPct = Math.min(100, hw.disk_pct);
+        if (typeof hw.disk_lat_ms === "number" && hw.disk_lat_ms >= 0) sys.diskLatMs = hw.disk_lat_ms;
         // Only re-render when a value actually changed — the 1s poll must not
         // invalidate the panel memo on every tick.
         if (!sysEq(basaltSystem, sys)) { basaltSystem = sys; fire(); }
@@ -774,4 +790,4 @@ function createData(ctx) {
   };
 }
 
-module.exports = { createData, fmtTokens, loadColor, subActive, KNOWN_USAGE_PROVIDERS };
+module.exports = { createData, fmtTokens, loadColor, diskPain, subActive, KNOWN_USAGE_PROVIDERS };
