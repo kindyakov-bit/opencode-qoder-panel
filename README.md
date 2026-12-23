@@ -25,10 +25,13 @@ to hunt for into one pinned tab in the side strip:
   average step time on the right. In local-engine sessions the prefill,
   generation, TTFT and average-step cells switch to live engine values while
   a request runs (see limitations).
-- **System** *(local-engine sessions with Basalt-shaped hardware)* — a second
-  two-column block under Context: CPU %, RAM % and disk read MB/s on the
-  left; VRAM %, GPU % and disk write MB/s on the right. Memory is shown as
-  percent only; loads carry mini-bars coloured green/yellow/red at the
+- **System** — a second two-column block under Context: CPU %, RAM % and disk
+  read MB/s on the left; VRAM %, GPU % and disk write MB/s on the right. When a
+  local engine (Basalt/Strata-shaped `/metrics`) answers, the block shows full
+  hardware metrics including disk busy/latency, even if the current chat session
+  uses a cloud model. When no local engine answers, it falls back to OS-level
+  CPU/RAM/GPU sampling on Windows so the main machine load is still visible.
+  Memory is shown as percent only; loads carry mini-bars coloured green/yellow/red at the
   70%/90% thresholds. The disk-read bar is a pain scale driven by the
   engine's `hardware.disk_pct` (busy %) and `hardware.disk_lat_ms`
   (average request latency, cooked from raw WMI counters on Windows and
@@ -90,11 +93,12 @@ Can:
   local store on your machine.
 - Show OpenCode Go/workspace meters and budgets whenever the server returns
   them, and Zen Console daily totals when a suitable `oc_sk_` key is present.
-- Show live prefill/decode speeds for local engines: the plugin's main
-  process probes the routed provider's loopback baseURL (Basalt/Strata-style
-  `/metrics` JSON, llama.cpp-family `/slots`, or Prometheus text) and
-  normalises whatever answers — only while the routed session runs on that
-  local provider; cloud sessions are untouched.
+- Show live prefill/decode speeds and system metrics for local engines: the
+  plugin probes a loopback baseURL (Basalt/Strata-style `/metrics` JSON,
+  llama.cpp-family `/slots`, or Prometheus text) and normalises whatever
+  answers. It prefers the routed provider's local baseURL; when the routed
+  session uses a cloud model it falls back to the last/local loopback engine
+  (or `127.0.0.1:8080`) so hardware metrics remain visible.
 - Keep the Subagents list bounded in long sessions (latest three finished,
   expandable, clearable).
 

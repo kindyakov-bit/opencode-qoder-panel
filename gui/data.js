@@ -123,12 +123,17 @@ function createData(ctx) {
   let zenInfo = null, zenError = undefined, zenAutoUsed = false, zenLastFetch = 0;
 
   let localBaseCache = null;
+  let lastGoodLocalBase = null; // last loopback metrics base that answered (fallback for cloud sessions)
+  let fallbackBaseCache = { url: undefined, t: 0 };
   let tzOffsetMin = null;      // local UTC offset in minutes, from the one-shot probe below
   let tzLastTry = 0;
   let tzProbing = false;
   let basaltPolling = false;
   let basaltFailStreak = 0;
   let basaltPausedUntil = 0;
+  let basaltSystemAt = 0;
+  let osPolling = false;
+  let osLastFetch = 0;
   let prevWriteBytes = undefined;
   let prevWriteTime = 0;
   let prevProm = null;
@@ -250,22 +255,39 @@ function createData(ctx) {
     fire();
   }
 
+  function isLoopbackBase(base) {
+    if (typeof base !== "string" || !base) return false;
+    try { return ["127.0.0.1", "localhost", "::1"].includes(new URL(base).hostname); }
+    catch { return false; }
+  }
+
   // GET /api/provider -> { location, data: Provider.Info[] }; settings.baseURL from opencode.json.
   async function resolveLocalBase(providerId) {
     if (localBaseCache && localBaseCache.provider === providerId && Date.now() - localBaseCache.t < 60000) return localBaseCache.url;
     const providers = await getJson("/api/provider");
     const p = asArray(providers).find((x) => x && x.id === providerId);
     const base = p && p.settings ? p.settings.baseURL : undefined;
-    if (typeof base === "string" && base.length > 0) {
-      try {
-        const u = new URL(base);
-        if (["127.0.0.1", "localhost", "::1"].includes(u.hostname)) {
-          localBaseCache = { provider: providerId, url: base, t: Date.now() };
-          return base;
-        }
-      } catch { /* not a URL */ }
+    if (isLoopbackBase(base)) {
+      localBaseCache = { provider: providerId, url: base, t: Date.now() };
+      return base;
     }
     return undefined;
+  }
+
+  // Fallback for cloud sessions: reuse the last answering local engine, or any
+  // loopback provider, or Basalt's default port. Lets System metrics show even
+  // when the routed chat model is remote (e.g. cloud model testing a local one).
+  async function resolveFallbackLocalBase() {
+    if (isLoopbackBase(lastGoodLocalBase)) return lastGoodLocalBase;
+    if (fallbackBaseCache.url && Date.now() - fallbackBaseCache.t < 60000) return fallbackBaseCache.url;
+    const providers = await getJson("/api/provider");
+    for (const p of asArray(providers)) {
+      const base = p && p.settings ? p.settings.baseURL : undefined;
+      if (isLoopbackBase(base)) { fallbackBaseCache = { url: base, t: Date.now() }; return base; }
+    }
+    const def = "http://127.0.0.1:8080";
+    fallbackBaseCache = { url: def, t: Date.now() };
+    return def;
   }
 
   // Basalt exposes its metrics JSON at the server root's /metrics, not under /v1.
@@ -273,15 +295,70 @@ function createData(ctx) {
     return base.replace(/\/v1\/?$/, "") + "/metrics";
   }
 
+  async function runShellText(command, timeoutMs) {
+    const started = await Server.RequestAsync("POST", "/api/shell", { command: command, timeout: timeoutMs || 10000 });
+    const id = started && started.json && started.json.data ? started.json.data.id : undefined;
+    if (!id) return "";
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      const out = await getRaw("/api/shell/" + enc(id) + "/output");
+      const text = out && out.data && typeof out.data.output === "string" ? out.data.output : "";
+      const info = await getRaw("/api/shell/" + enc(id));
+      const status = info && info.data ? info.data.status : undefined;
+      if (status && status !== "running") return text.trim();
+      if (text.trim() && i >= 4) return text.trim();
+    }
+    return "";
+  }
+
+  async function pollOsMetrics() {
+    if (osPolling) return;
+    if (basaltSystem && basaltSystem.source === "basalt" && Date.now() - basaltSystemAt < 5000) return;
+    if (Date.now() - osLastFetch < 5000) return;
+    osLastFetch = Date.now();
+    osPolling = true;
+    try {
+      const isWin = App.Platform === "windows";
+      let sys = null;
+      if (isWin) {
+        const cmd = [
+          "$o=Get-CimInstance Win32_OperatingSystem;",
+          "$c=(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor | Where-Object Name -eq '_Total').PercentProcessorTime;",
+          "$t=[int64]$o.TotalVisibleMemorySize*1KB; $f=[int64]$o.FreePhysicalMemory*1KB;",
+          "$g=''; try { $g=(nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits 2>$null | Select-Object -First 1) } catch {};",
+          "[pscustomobject]@{cpu=$c;ramUsed=($t-$f);ramTotal=$t;gpu=[string]$g} | ConvertTo-Json -Compress",
+        ].join(" ");
+        const text = await runShellText(cmd, 10000);
+        let j = null;
+        try { j = text ? JSON.parse(text) : null; } catch { j = null; }
+        if (j && typeof j === "object") {
+          const gpu = typeof j.gpu === "string" ? j.gpu.split(",").map((x) => Number(String(x).trim())) : [];
+          sys = {
+            cpu: num(j.cpu),
+            ramUsed: num(j.ramUsed), ramTotal: num(j.ramTotal),
+            gpuUtil: num(gpu[0]), vramUsed: num(gpu[1]) * 1048576, vramTotal: num(gpu[2]) * 1048576,
+            temp: num(gpu[3]), power: num(gpu[4]),
+            readMb: basaltSystem && basaltSystem.source === "os" ? num(basaltSystem.readMb) : 0,
+            writeMb: 0, diskPct: -1, diskLatMs: -1, source: "os",
+          };
+        }
+      }
+      if (sys && (!basaltSystem || basaltSystem.source !== "basalt" || Date.now() - basaltSystemAt > 5000)) {
+        if (!sysEq(basaltSystem, sys)) { basaltSystem = sys; fire(); }
+      }
+    } catch { /* keep previous values */ }
+    finally { osPolling = false; }
+  }
+
   async function pollBasaltLive() {
     if (basaltPolling || Date.now() < basaltPausedUntil) return;
     const model = context && context.window ? context.window.model : null;
-    if (!model || !model.providerID) {
-      if (basaltLive) { basaltLive = undefined; fire(); }
-      if (basaltSystem) { basaltSystem = undefined; fire(); }
-      return;
+    let base = model && model.providerID ? await resolveLocalBase(model.providerID) : undefined;
+    let fallback = false;
+    if (!base) {
+      base = await resolveFallbackLocalBase();
+      fallback = true;
     }
-    const base = await resolveLocalBase(model.providerID);
     if (!base) {
       if (basaltLive) { basaltLive = undefined; fire(); }
       if (basaltSystem) { basaltSystem = undefined; fire(); }
@@ -292,6 +369,7 @@ function createData(ctx) {
       const res = await Http.FetchAsync({ url: metricsUrl(base) });
       if (!res.ok) throw new Error("metrics " + res.status);
       basaltFailStreak = 0;
+      lastGoodLocalBase = base;
       let payload = null;
       try { payload = res.json || JSON.parse(res.text || ""); } catch { payload = null; }
       if (!payload) payload = { kind: "prometheus", text: res.text || "" };
@@ -337,8 +415,10 @@ function createData(ctx) {
         if (typeof hw.disk_lat_ms === "number" && hw.disk_lat_ms >= 0) sys.diskLatMs = hw.disk_lat_ms;
         // Only re-render when a value actually changed — the 1s poll must not
         // invalidate the panel memo on every tick.
-        if (!sysEq(basaltSystem, sys)) { basaltSystem = sys; fire(); }
-      } else if (basaltSystem) { basaltSystem = undefined; fire(); }
+        sys.source = "basalt";
+        if (!sysEq(basaltSystem, sys)) { basaltSystem = sys; basaltSystemAt = Date.now(); fire(); }
+        else { basaltSystemAt = Date.now(); }
+      } else if (basaltSystem && basaltSystem.source !== "os") { basaltSystem = undefined; basaltSystemAt = 0; fire(); }
 
       // Basalt JSON: { live: { state, phase, tok_s, prefill_tok_s_mean, generated, elapsed_s, … } }
       let next = null;
@@ -396,7 +476,8 @@ function createData(ctx) {
       // /metrics endpoint every second.
       basaltFailStreak++;
       if (basaltFailStreak >= 5) { basaltPausedUntil = Date.now() + 30000; basaltFailStreak = 0; }
-      if (basaltLive || basaltSystem) { basaltLive = undefined; basaltSystem = undefined; fire(); }
+      const clearSys = basaltSystem && basaltSystem.source !== "os";
+      if (basaltLive || clearSys) { basaltLive = undefined; if (clearSys) { basaltSystem = undefined; basaltSystemAt = 0; } fire(); }
     } finally { basaltPolling = false; }
   }
 
@@ -792,7 +873,7 @@ function createData(ctx) {
     currentDirectory = directory;
     await Promise.all([
       refreshStatus(directory), refreshArtifacts(sessionId, directory), refreshMemory(sessionId),
-      refreshContext(sessionId), refreshSpeed(sessionId), pollBasaltLive(),
+      refreshContext(sessionId), refreshSpeed(sessionId), pollBasaltLive(), pollOsMetrics(),
       refreshEnvironment(sessionId, directory), refreshSubagents(sessionId), refreshSkillsMcp(sessionId, directory),
     ]);
     await refreshUsage(true);
@@ -811,7 +892,7 @@ function createData(ctx) {
       void refreshSubagents(sessionId);
       void refreshUsage();
     }, 10000));
-    timers.push(setInterval(() => void pollBasaltLive(), 1000));
+    timers.push(setInterval(() => { void pollBasaltLive(); void pollOsMetrics(); }, 1000));
   }
   function stopPolling() { for (const t of timers) clearInterval(t); timers.length = 0; }
 
